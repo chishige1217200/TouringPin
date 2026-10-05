@@ -6,6 +6,12 @@ import { exportGPX, exportKML } from './export';
 import { optimizeWaypointOrder } from './optimize';
 import { searchPlaces, type PoiResult } from './search';
 import {
+  buildShareUrl,
+  currentUrlWithoutHash,
+  decodeShareHash,
+  SHARE_URL_WARN_LENGTH,
+} from './share';
+import {
   CATEGORY_LABEL,
   newId,
   type Category,
@@ -37,14 +43,35 @@ export default function App() {
   const [userLoc, setUserLoc] = useState<UserLocation | null>(null);
   const [geoTracking, setGeoTracking] = useState(false);
   const [geoError, setGeoError] = useState<string | null>(null);
+  const [shareUrl, setShareUrl] = useState<string | null>(null);
+  const [shareMsg, setShareMsg] = useState<string | null>(null);
+  const [shared, setShared] = useState(false); // 共有リンクから読み込んだルート
   const mapHandle = useRef<MapViewHandle>(null);
   const abortRef = useRef<AbortController | null>(null);
   const watchIdRef = useRef<number | null>(null);
   const flewToUserRef = useRef(false);
+  const shareConsumedRef = useRef(false);
 
   useEffect(() => {
     listRoutes().then(setSaved);
   }, []);
+
+  // 共有リンクの生成とクリップボードコピー
+  const shareRoute = useCallback(async () => {
+    setShareMsg(null);
+    const url = buildShareUrl(title, date, waypoints);
+    setShareUrl(url);
+    try {
+      await navigator.clipboard.writeText(url);
+      setShareMsg(
+        url.length > SHARE_URL_WARN_LENGTH
+          ? 'リンクをコピーしました（URL が長めです）'
+          : 'リンクをクリップボードにコピーしました',
+      );
+    } catch {
+      setShareMsg('自動コピーに失敗しました。下の URL をコピーしてください');
+    }
+  }, [title, date, waypoints]);
 
   useEffect(() => {
     const on = () => setOnline(true);
@@ -133,6 +160,40 @@ export default function App() {
       setComputing(false);
     }
   }, []);
+
+  // URL フラグメント（#r=...）から共有ルートを読み込む
+  const importShare = useCallback(
+    (hash: string) => {
+      const d = decodeShareHash(hash);
+      if (!d) return;
+      if (!d.ok) {
+        setShareMsg(d.error);
+        return;
+      }
+      setRouteId(newId()); // 受け取り側では別ルートとして扱う（既存ルートを上書きしない）
+      setTitle(d.route.title);
+      setDate(d.route.date ?? '');
+      setWaypoints(d.route.waypoints);
+      setShared(true);
+      void recompute(d.route.waypoints);
+      const pts = d.route.waypoints;
+      if (pts.length > 0) {
+        const lng = pts.reduce((s, w) => s + w.lng, 0) / pts.length;
+        const lat = pts.reduce((s, w) => s + w.lat, 0) / pts.length;
+        mapHandle.current?.flyTo(lng, lat, pts.length > 1 ? 8 : 12);
+      }
+    },
+    [recompute],
+  );
+
+  useEffect(() => {
+    if (shareConsumedRef.current) return;
+    shareConsumedRef.current = true;
+    if (!window.location.hash.startsWith('#r=')) return;
+    importShare(window.location.hash);
+    // 読み込み後はフラグメントを消して、再読み込みで重複適用しないようにする
+    history.replaceState(null, '', currentUrlWithoutHash());
+  }, [importShare]);
 
   const addWaypoint = useCallback(
     (lng: number, lat: number) => {
@@ -304,6 +365,9 @@ export default function App() {
       setGeometry(rec.geometry?.coordinates ?? null);
       setLegs([]);
       setFallback(false);
+      setShared(false);
+      setShareUrl(null);
+      setShareMsg(null);
       if (rec.waypoints.length >= 2) await recompute(rec.waypoints);
     },
     [recompute],
@@ -317,6 +381,9 @@ export default function App() {
     setGeometry(null);
     setLegs([]);
     setFallback(false);
+    setShared(false);
+    setShareUrl(null);
+    setShareMsg(null);
   }, []);
 
   const removeSaved = useCallback(async (id: string) => {
@@ -328,6 +395,12 @@ export default function App() {
     <div className="app">
       <aside className="sidebar">
         <h1>TouringPin</h1>
+
+        {shared && (
+          <p className="muted">
+            共有リンクからルートを読み込みました。「保存」でマイルートに追加できます。
+          </p>
+        )}
 
         <section>
           <input
@@ -366,6 +439,25 @@ export default function App() {
               KML出力
             </button>
           </div>
+          <div className="row">
+            <button
+              onClick={shareRoute}
+              disabled={waypoints.length === 0}
+              title="ルート情報を URL に埋め込んで共有します（サーバ不要）"
+            >
+              共有リンク
+            </button>
+          </div>
+          {shareUrl && (
+            <input
+              className="share-url"
+              value={shareUrl}
+              readOnly
+              onFocus={(e) => e.target.select()}
+              title="この URL を開くとルートが読み込まれます"
+            />
+          )}
+          {shareMsg && <p className={shareMsg.startsWith('自動コピー') ? 'warn' : 'muted'}>{shareMsg}</p>}
           <div className="row">
             <button
               onClick={toggleTracking}

@@ -53,6 +53,15 @@ select {
   font-weight: 600;
 }
 
+.share-url {
+  width: 100%;
+  box-sizing: border-box;
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+  color: #374151;
+  background: #f3f4f6;
+}
+
 .row {
   display: flex;
   gap: 8px;
