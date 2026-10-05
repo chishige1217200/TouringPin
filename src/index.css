@@ -177,6 +177,11 @@ button.icon-btn {
   padding: 3px 9px;
 }
 
+.stat.off {
+  color: #9ca3af;
+  background: #f9fafb;
+}
+
 /* 情報メモ（青いボックス） */
 .note {
   display: flex;

@@ -166,6 +166,14 @@ export default function App() {
     return { distanceM: d, durationS: t };
   }, [legs]);
 
+  // ヘッダー表示用：順路最適化が実行可能かどうか
+  const optimizeState = optimizing || waypoints.length >= 3;
+  const optimizeLabel = optimizing
+    ? '最適化中…'
+    : waypoints.length < 3
+      ? '最適化 不可'
+      : '最適化 可';
+
   const recompute = useCallback(async (wps: Waypoint[]) => {
     if (wps.length < 2) {
       setGeometry(wps.map((w) => [w.lng, w.lat]));
@@ -433,6 +441,19 @@ export default function App() {
             <span className="stat" title="総所要時間">
               <IconClock size={12} />
               {formatDuration(totals.durationS)}
+            </span>
+            <span
+              className={`stat${optimizeState ? '' : ' off'}`}
+              title={
+                optimizing
+                  ? '経由地の並び順を組み替えて総距離を短縮しています'
+                  : waypoints.length < 3
+                    ? '順路最適化には 3 箇所以上のピンが必要です'
+                    : '順路最適化が利用できます'
+              }
+            >
+              <IconShuffle size={12} />
+              {optimizeLabel}
             </span>
           </div>
         </header>
