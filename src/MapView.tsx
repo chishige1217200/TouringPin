@@ -37,7 +37,7 @@ export default function MapView({ waypoints, geometry, onMapClick, onMarkerClick
     map.once('load', () => {
       map.addSource('route', {
         type: 'geojson',
-        data: { type: 'Feature', geometry: { type: 'LineString', coordinates: [] } },
+        data: { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: [] } },
       });
       map.addLayer({
         id: 'route-casing',
@@ -123,6 +123,7 @@ export default function MapView({ waypoints, geometry, onMapClick, onMarkerClick
     if (!map || !map.getSource('route')) return;
     (map.getSource('route') as maplibregl.GeoJSONSource).setData({
       type: 'Feature',
+      properties: {},
       geometry: { type: 'LineString', coordinates: geometry ?? [] },
     });
   }, [geometry]);

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import MapView from './MapView';
 import { computeRoute, formatDistance, formatDuration } from './routing';
 import { deleteRoute, listRoutes, saveRoute } from './db';
+import { exportGPX, exportKML } from './export';
 import { optimizeWaypointOrder } from './optimize';
 import {
   CATEGORY_LABEL,
@@ -211,6 +212,22 @@ export default function App() {
               title="出発地を固定し、2番目以降の順番を組み替えて総距離を短縮します"
             >
               {optimizing ? '最適化中…' : '順路最適化'}
+            </button>
+          </div>
+          <div className="row">
+            <button
+              onClick={() => exportGPX(title, waypoints, geometry)}
+              disabled={waypoints.length === 0}
+              title="ウェイポイントとトラックを GPX でダウンロード"
+            >
+              GPX出力
+            </button>
+            <button
+              onClick={() => exportKML(title, waypoints, geometry)}
+              disabled={waypoints.length === 0}
+              title="ルートと経由地を KML でダウンロード（Google アース等）"
+            >
+              KML出力
             </button>
           </div>
           <div className="stats">
