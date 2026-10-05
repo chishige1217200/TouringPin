@@ -17,21 +17,44 @@ body {
 .sidebar {
   width: 340px;
   min-width: 340px;
-  padding: 12px 16px;
+  padding: 0 16px 12px;
   overflow-y: auto;
   background: #fff;
   border-right: 1px solid #e5e7eb;
 }
 
+/* ヘッダー（タイトル + サマリー、常時表示） */
+.side-head {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: #fff;
+  margin: 0 -16px;
+  padding: 12px 16px 10px;
+  border-bottom: 1px solid #e5e7eb;
+}
+
 .sidebar h1 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   font-size: 20px;
-  margin: 4px 0 12px;
+  margin: 0 0 8px;
+  color: #1d4ed8;
 }
 
 .sidebar h2 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   font-size: 13px;
   margin: 16px 0 6px;
   color: #374151;
+}
+
+.sidebar h2 .count {
+  font-weight: 400;
+  color: #6b7280;
 }
 
 .sidebar section {
@@ -68,12 +91,17 @@ select {
 }
 
 button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   padding: 6px 12px;
   border: 1px solid #d1d5db;
   border-radius: 6px;
   background: #fff;
   cursor: pointer;
   font-size: 13px;
+  color: inherit;
 }
 
 button:hover {
@@ -100,12 +128,120 @@ button.danger {
   border-color: #fca5a5;
 }
 
+button.icon-btn {
+  padding: 4px;
+  flex-shrink: 0;
+}
+
+/* ツールボタン（アイコン + ラベルの 2 列グリッド） */
+.tool-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.tool-grid button {
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 4px;
+  font-size: 12px;
+}
+
+.tool-grid button svg {
+  color: #4b5563;
+}
+
+.tool-grid button.primary svg {
+  color: #fff;
+}
+
+.tool-grid button:disabled svg {
+  color: #9ca3af;
+}
+
+/* ヘッダーのサマリー */
 .stats {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 12px;
+  gap: 4px 8px;
   font-size: 12px;
   color: #374151;
+}
+
+.stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: #f3f4f6;
+  border-radius: 999px;
+  padding: 3px 9px;
+}
+
+/* 情報メモ（青いボックス） */
+.note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 12px;
+  margin: 8px 0 0;
+}
+
+.note.info {
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 6px;
+  padding: 7px 9px;
+  color: #1e40af;
+}
+
+.warn,
+.note svg,
+.warn svg,
+.stat svg,
+.muted svg {
+  flex-shrink: 0;
+}
+
+.warn {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: #b45309;
+  font-size: 12px;
+  margin: 0;
+}
+
+/* 現在位置ライン */
+.loc-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  background: #f9fafb;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  padding: 5px 8px;
+}
+
+.loc-line .muted {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 状態表示（計算中・オフライン等） */
+.status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 12px;
+}
+
+.status .warn {
+  margin: 0;
 }
 
 .muted {
@@ -113,9 +249,14 @@ button.danger {
   font-size: 12px;
 }
 
-.warn {
-  color: #b45309;
-  font-size: 12px;
+.spin {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .waypoint-list {
@@ -160,10 +301,6 @@ button.danger {
   flex-shrink: 0;
 }
 
-.waypoint-list button {
-  padding: 4px 7px;
-}
-
 .saved-list {
   list-style: none;
   margin: 0;
@@ -181,7 +318,10 @@ button.danger {
 
 .saved-open {
   flex: 1;
+  min-width: 0;
   text-align: left;
+  justify-content: flex-start;
+  align-items: flex-start;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -216,6 +356,8 @@ button.danger {
   flex: 1;
   min-width: 0;
   text-align: left;
+  justify-content: flex-start;
+  align-items: flex-start;
   display: flex;
   flex-direction: column;
   gap: 2px;

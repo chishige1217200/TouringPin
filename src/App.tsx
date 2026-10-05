@@ -12,6 +12,29 @@ import {
   SHARE_URL_WARN_LENGTH,
 } from './share';
 import {
+  IconAlert,
+  IconChevronDown,
+  IconChevronUp,
+  IconClock,
+  IconCrosshair,
+  IconFolder,
+  IconGlobe,
+  IconInfo,
+  IconList,
+  IconMapPin,
+  IconPlus,
+  IconRoute,
+  IconSave,
+  IconSearch,
+  IconShare,
+  IconShuffle,
+  IconTrack,
+  IconTrash,
+  IconWifiOff,
+  IconX,
+  IconZap,
+} from './icons';
+import {
   CATEGORY_LABEL,
   newId,
   type Category,
@@ -394,15 +417,38 @@ export default function App() {
   return (
     <div className="app">
       <aside className="sidebar">
-        <h1>TouringPin</h1>
+        <header className="side-head">
+          <h1>
+            <IconRoute size={19} /> TouringPin
+          </h1>
+          <div className="stats">
+            <span className="stat" title="ピン数">
+              <IconMapPin size={12} />
+              {waypoints.length} 箇所
+            </span>
+            <span className="stat" title="総距離">
+              <IconTrack size={12} />
+              {totals.distanceM > 0 ? formatDistance(totals.distanceM) : '-'}
+            </span>
+            <span className="stat" title="総所要時間">
+              <IconClock size={12} />
+              {formatDuration(totals.durationS)}
+            </span>
+          </div>
+        </header>
 
         {shared && (
-          <p className="muted">
+          <p className="note info">
+            <IconInfo size={14} />
             共有リンクからルートを読み込みました。「保存」でマイルートに追加できます。
           </p>
         )}
 
         <section>
+          <h2>
+            <IconRoute size={14} />
+            ルート
+          </h2>
           <input
             className="title-input"
             value={title}
@@ -412,40 +458,65 @@ export default function App() {
           <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
           <div className="row">
             <button className="primary" onClick={save} disabled={waypoints.length === 0}>
+              <IconSave size={13} />
               保存
             </button>
-            <button onClick={newRoute}>新規</button>
+            <button onClick={newRoute}>
+              <IconPlus size={13} />
+              新規
+            </button>
+          </div>
+        </section>
+
+        <section>
+          <h2>
+            <IconZap size={14} />
+            ツール
+          </h2>
+          <div className="tool-grid">
             <button
               onClick={optimizeOrder}
               disabled={waypoints.length < 3 || optimizing || computing}
               title="出発地を固定し、2番目以降の順番を組み替えて総距離を短縮します"
             >
-              {optimizing ? '最適化中…' : '順路最適化'}
+              <IconShuffle size={16} />
+              <span>{optimizing ? '最適化中…' : '順路最適化'}</span>
             </button>
-          </div>
-          <div className="row">
             <button
               onClick={() => exportGPX(title, waypoints, geometry)}
               disabled={waypoints.length === 0}
               title="ウェイポイントとトラックを GPX でダウンロード"
             >
-              GPX出力
+              <IconTrack size={16} />
+              <span>GPX 出力</span>
             </button>
             <button
               onClick={() => exportKML(title, waypoints, geometry)}
               disabled={waypoints.length === 0}
               title="ルートと経由地を KML でダウンロード（Google アース等）"
             >
-              KML出力
+              <IconGlobe size={16} />
+              <span>KML 出力</span>
             </button>
-          </div>
-          <div className="row">
             <button
               onClick={shareRoute}
               disabled={waypoints.length === 0}
               title="ルート情報を URL に埋め込んで共有します（サーバ不要）"
             >
-              共有リンク
+              <IconShare size={16} />
+              <span>共有リンク</span>
+            </button>
+            <button
+              onClick={toggleTracking}
+              className={geoTracking ? 'primary' : undefined}
+              title="ブラウザの位置情報を使って現在位置を地図に表示します"
+            >
+              <IconCrosshair size={16} />
+              <span>{geoTracking ? '位置情報: ON' : '現在位置'}</span>
+            </button>
+            <button onClick={addUserPin} disabled={!userLoc} title="現在位置をピンとして追加">
+              <IconMapPin size={16} />
+              <span>現在地をピンに</span>
             </button>
           </div>
           {shareUrl && (
@@ -457,46 +528,57 @@ export default function App() {
               title="この URL を開くとルートが読み込まれます"
             />
           )}
-          {shareMsg && <p className={shareMsg.startsWith('自動コピー') ? 'warn' : 'muted'}>{shareMsg}</p>}
-          <div className="row">
-            <button
-              onClick={toggleTracking}
-              className={geoTracking ? 'primary' : undefined}
-              title="ブラウザの位置情報を使って現在位置を地図に表示します"
-            >
-              {geoTracking ? '現在位置: 計測中（クリックで停止）' : '現在位置を表示'}
-            </button>
-            <button
-              onClick={() => userLoc && mapHandle.current?.flyTo(userLoc.lng, userLoc.lat, 14)}
-              disabled={!userLoc}
-              title="現在位置へ地図を移動"
-            >
-              ◎
-            </button>
-            <button onClick={addUserPin} disabled={!userLoc} title="現在位置をピンとして追加">
-              現在地をピンに追加
-            </button>
-          </div>
-          {geoError && <p className="warn">{geoError}</p>}
-          {userLoc && (
-            <p className="muted">
-              現在位置: {userLoc.lat.toFixed(5)}, {userLoc.lng.toFixed(5)}（精度 ±
-              {Math.round(userLoc.accuracy)} m）
+          {shareMsg && (
+            <p className={shareMsg.startsWith('自動コピー') ? 'warn' : 'note info'}>
+              <IconInfo size={13} />
+              {shareMsg}
             </p>
           )}
-          <div className="stats">
-            <span>ピン {waypoints.length} 箇所</span>
-            <span>距離 {totals.distanceM > 0 ? formatDistance(totals.distanceM) : '-'}</span>
-            <span>時間 {formatDuration(totals.durationS)}</span>
+          {geoError && (
+            <p className="warn">
+              <IconAlert size={13} />
+              {geoError}
+            </p>
+          )}
+          {userLoc && (
+            <div className="loc-line">
+              <span className="muted">
+                <IconCrosshair size={12} />
+                {userLoc.lat.toFixed(5)}, {userLoc.lng.toFixed(5)}（精度 ±
+                {Math.round(userLoc.accuracy)} m）
+              </span>
+              <button
+                className="icon-btn"
+                onClick={() => mapHandle.current?.flyTo(userLoc.lng, userLoc.lat, 14)}
+                title="現在位置へ地図を移動"
+              >
+                <IconCrosshair size={13} />
+              </button>
+            </div>
+          )}
+          <div className="status">
             {computing && <span className="muted">ルート計算中…</span>}
             {optimizeMsg && <span className="muted">順路最適化: {optimizeMsg}</span>}
-            {!online && <span className="warn">オフライン（キャッシュ済み地図のみ表示）</span>}
-            {fallback && <span className="warn">経路取得失敗（直線表示）</span>}
+            {!online && (
+              <span className="warn">
+                <IconWifiOff size={12} />
+                オフライン（キャッシュ済み地図のみ表示）
+              </span>
+            )}
+            {fallback && (
+              <span className="warn">
+                <IconAlert size={12} />
+                経路取得失敗（直線表示）
+              </span>
+            )}
           </div>
         </section>
 
         <section>
-          <h2>場所・POI 検索</h2>
+          <h2>
+            <IconSearch size={14} />
+            場所・POI 検索
+          </h2>
           <form
             className="row"
             onSubmit={(e) => {
@@ -511,10 +593,16 @@ export default function App() {
               placeholder="例: 道後温泉, 舞子浜, セブンイレブン"
             />
             <button className="primary" type="submit" disabled={searching || !query.trim()}>
-              {searching ? '検索中…' : '検索'}
+              {searching ? <IconSearch size={13} className="spin" /> : <IconSearch size={13} />}
+              検索
             </button>
           </form>
-          {searchError && <p className="warn">{searchError}</p>}
+          {searchError && (
+            <p className="warn">
+              <IconAlert size={13} />
+              {searchError}
+            </p>
+          )}
           {poiResults.length > 0 && (
             <ul className="poi-list">
               {poiResults.map((p) => (
@@ -528,10 +616,11 @@ export default function App() {
                     <span className="muted">{p.address}</span>
                   </button>
                   <button
+                    className="icon-btn"
                     title="この場所へ地図を移動"
                     onClick={() => mapHandle.current?.flyTo(p.lng, p.lat)}
                   >
-                    ◎
+                    <IconCrosshair size={14} />
                   </button>
                 </li>
               ))}
@@ -541,7 +630,10 @@ export default function App() {
         </section>
 
         <section>
-          <h2>経由地（地図クリックで追加）</h2>
+          <h2>
+            <IconList size={14} />
+            経由地 <span className="count">（地図クリックで追加）</span>
+          </h2>
           <ol className="waypoint-list">
             {waypoints.map((w, i) => (
               <li key={w.id}>
@@ -578,9 +670,15 @@ export default function App() {
                     </option>
                   ))}
                 </select>
-                <button title="上へ" onClick={() => moveWaypoint(i, -1)}>↑</button>
-                <button title="下へ" onClick={() => moveWaypoint(i, 1)}>↓</button>
-                <button title="削除" className="danger" onClick={() => removeWaypoint(w.id)}>✕</button>
+                <button className="icon-btn" title="上へ" onClick={() => moveWaypoint(i, -1)}>
+                  <IconChevronUp size={14} />
+                </button>
+                <button className="icon-btn" title="下へ" onClick={() => moveWaypoint(i, 1)}>
+                  <IconChevronDown size={14} />
+                </button>
+                <button className="icon-btn danger" title="削除" onClick={() => removeWaypoint(w.id)}>
+                  <IconX size={14} />
+                </button>
               </li>
             ))}
           </ol>
@@ -590,7 +688,10 @@ export default function App() {
         </section>
 
         <section>
-          <h2>保存済みルート（{saved.length}）</h2>
+          <h2>
+            <IconFolder size={14} />
+            保存済みルート <span className="count">（{saved.length}）</span>
+          </h2>
           <ul className="saved-list">
             {saved.map((r) => (
               <li key={r.id}>
@@ -601,7 +702,9 @@ export default function App() {
                     {r.date ? ` ・ ${r.date}` : ''}
                   </span>
                 </button>
-                <button className="danger" title="削除" onClick={() => removeSaved(r.id)}>✕</button>
+                <button className="icon-btn danger" title="削除" onClick={() => removeSaved(r.id)}>
+                  <IconTrash size={14} />
+                </button>
               </li>
             ))}
           </ul>
