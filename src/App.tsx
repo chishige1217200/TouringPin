@@ -345,6 +345,7 @@ export default function App() {
     setOptimizeMsg(null);
     try {
       const before = totals.distanceM;
+      const beforeS = totals.durationS;
       const next = await optimizeWaypointOrder(waypoints);
       const r = await computeRoute(next);
       setWaypoints(next);
@@ -352,8 +353,11 @@ export default function App() {
       setLegs(r.legs);
       setFallback(r.fallback);
       const after = r.legs.reduce((s, l) => s + l.distanceM, 0);
+      const afterS = r.legs.reduce((s, l) => s + l.durationS, 0);
       if (before > 0 && after < before - 1) {
-        setOptimizeMsg(`${formatDistance(before)} → ${formatDistance(after)}`);
+        setOptimizeMsg(
+          `${formatDistance(before)} → ${formatDistance(after)} ・ ${formatDuration(beforeS)} → ${formatDuration(afterS)}`
+        );
       } else {
         setOptimizeMsg('これ以上短縮できません');
       }
@@ -435,7 +439,7 @@ export default function App() {
               {formatDuration(totals.durationS)}
             </span>
             {optimizeMsg && (
-              <span className="stat" title="直前の順路最適化の結果">
+              <span className="stat" title="直前の順路最適化による距離・所要時間の変化">
                 <IconShuffle size={12} />
                 {optimizeMsg}
               </span>
