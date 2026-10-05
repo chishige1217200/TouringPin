@@ -1,6 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import MapView, { type MapViewHandle, type UserLocation } from './MapView';
+import MapView, { type MapViewHandle, type NavOverlay, type UserLocation } from './MapView';
 import { computeRoute, formatDistance, formatDuration } from './routing';
+import {
+  announceText,
+  fetchNavRoute,
+  guidanceCue,
+  haversine,
+  nextStepAfter,
+  projectOnRoute,
+  splitRouteAt,
+  type NavRoute,
+} from './navigation';
+import NavigationPanel, { type NavPanelData } from './NavigationPanel';
+import { speak, stopSpeaking } from './voice';
 import { deleteRoute, listRoutes, saveRoute } from './db';
 import { exportGPX, exportKML } from './export';
 import { optimizeWaypointOrder } from './optimize';
@@ -22,6 +34,7 @@ import {
   IconInfo,
   IconList,
   IconMapPin,
+  IconNavigation,
   IconPencil,
   IconPlus,
   IconRoute,
@@ -72,11 +85,34 @@ export default function App() {
   const [shared, setShared] = useState(false); // 共有リンクから読み込んだルート
   // モバイル（上下分割レイアウト）でサイドバーパネルを開くかどうか
   const [panelOpen, setPanelOpen] = useState(false);
+  // --- ナビゲーション ---
+  const [navRoute, setNavRoute] = useState<NavRoute | null>(null);
+  const [navProgressAt, setNavProgressAt] = useState<number | null>(null);
+  const [navOffsetM, setNavOffsetM] = useState<number | null>(null);
+  const [navArrived, setNavArrived] = useState(false);
+  const [voiceOn, setVoiceOn] = useState(true);
+  const [following, setFollowing] = useState(false);
+  const [navStarting, setNavStarting] = useState(false);
+  const [navError, setNavError] = useState<string | null>(null);
+  const [navOverlay, setNavOverlay] = useState<NavOverlay | null>(null);
+  const [navSpeedKmh, setNavSpeedKmh] = useState<number | null>(null);
   const mapHandle = useRef<MapViewHandle>(null);
   const abortRef = useRef<AbortController | null>(null);
   const watchIdRef = useRef<number | null>(null);
+  const navWatchIdRef = useRef<number | null>(null);
   const flewToUserRef = useRef(false);
   const shareConsumedRef = useRef(false);
+  const spokenCuesRef = useRef<Set<string>>(new Set());
+  const navRouteRef = useRef<NavRoute | null>(null);
+  const navPointsRef = useRef<[number, number][]>([]);
+  const voiceOnRef = useRef(voiceOn);
+  const lastPosRef = useRef<{ lng: number; lat: number; t: number } | null>(null);
+
+  // 位置情報のコールバック（非同期）から最新の値を参照できるようにする
+  useEffect(() => {
+    navRouteRef.current = navRoute;
+    voiceOnRef.current = voiceOn;
+  }, [navRoute, voiceOn]);
 
   useEffect(() => {
     listRoutes().then(setSaved);
@@ -162,6 +198,240 @@ export default function App() {
 
   // ページ離脱時に計測を停止する
   useEffect(() => stopTracking, [stopTracking]);
+
+  // --- ナビゲーション -------------------------------------------------------
+
+  const stopNav = useCallback(() => {
+    if (navWatchIdRef.current !== null) {
+      navigator.geolocation.clearWatch(navWatchIdRef.current);
+      navWatchIdRef.current = null;
+    }
+    stopSpeaking();
+    mapHandle.current?.setFollow(false);
+    setNavRoute(null);
+    setNavProgressAt(null);
+    setNavOffsetM(null);
+    setNavArrived(false);
+    setNavOverlay(null);
+    setNavSpeedKmh(null);
+    setFollowing(false);
+    spokenCuesRef.current.clear();
+    lastPosRef.current = null;
+  }, []);
+
+  // 位置情報 1 件をルート上に射影し、進行状況と音声案内を更新する
+  const handleNavPosition = useCallback((pos: GeolocationPosition) => {
+    const route = navRouteRef.current;
+    const { longitude, latitude, accuracy } = pos.coords;
+    setUserLoc({ lng: longitude, lat: latitude, accuracy });
+
+    if (!route) return;
+    const p = projectOnRoute(route.coords, route.cum, longitude, latitude);
+    setNavProgressAt(p.at);
+    setNavOffsetM(p.offsetM);
+
+    // 速度（自前計算。Geolocation の speed は信用できない環境がある）
+    const now = Date.now();
+    const prev = lastPosRef.current;
+    if (prev) {
+      const dt = (now - prev.t) / 1000;
+      if (dt > 0.5) {
+        const kmh = (haversine(prev.lng, prev.lat, longitude, latitude) / 1000 / dt) * 3600;
+        setNavSpeedKmh(kmh);
+        lastPosRef.current = { lng: longitude, lat: latitude, t: now };
+      }
+    } else {
+      lastPosRef.current = { lng: longitude, lat: latitude, t: now };
+    }
+
+    // 走行済み / 未走行の描画
+    const { traveled, remaining } = splitRouteAt(route.coords, route.cum, p.at);
+    // 進行方向はルート上の前後点から求める
+    const fp = splitRouteAt(route.coords, route.cum, Math.min(route.distanceM, p.at + 30))
+      .remaining[0];
+    let heading: number | null = null;
+    if (fp) {
+      const dLng = fp[0] - p.lng;
+      const dLat = fp[1] - p.lat;
+      heading = (Math.atan2(dLng, dLat) * 180) / Math.PI;
+      if (heading < 0) heading += 360;
+    }
+    setNavOverlay({ traveled, remaining, heading });
+
+    const next = nextStepAfter(route, p.at);
+    const arrived = p.at >= route.distanceM - 25;
+    setNavArrived(arrived);
+
+    if (arrived) {
+      if (!spokenCuesRef.current.has('arrive')) {
+        spokenCuesRef.current.add('arrive');
+        if (voiceOnRef.current) speak('目的地に到着しました。ナビゲーションを終了します');
+        // 到着したら位置計測は止める（パネルは結果表示のため残す）
+        if (navWatchIdRef.current !== null) {
+          navigator.geolocation.clearWatch(navWatchIdRef.current);
+          navWatchIdRef.current = null;
+        }
+        mapHandle.current?.setFollow(false);
+      }
+      return;
+    }
+    if (!next) return;
+    const cue = guidanceCue(next, next.at - p.at);
+    if (!cue || spokenCuesRef.current.has(cue.key)) return;
+    spokenCuesRef.current.add(cue.key);
+    if (voiceOnRef.current) speak(cue.text);
+  }, []);
+
+  const startNavWatch = useCallback(() => {
+    if (navWatchIdRef.current !== null) {
+      navigator.geolocation.clearWatch(navWatchIdRef.current);
+      navWatchIdRef.current = null;
+    }
+    navWatchIdRef.current = navigator.geolocation.watchPosition(
+      handleNavPosition,
+      (err) => {
+        setNavError(
+          err.code === err.PERMISSION_DENIED
+            ? '位置情報の利用が許可されませんでした（ブラウザの設定で許可してください）'
+            : err.code === err.POSITION_UNAVAILABLE
+              ? '現在位置を取得できませんでした'
+              : '位置情報の取得がタイムアウトしました',
+        );
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 2000 },
+    );
+  }, [handleNavPosition]);
+
+  // ルート編集時の経由地順で、現在位置からナビを開始する
+  const startNav = useCallback(async () => {
+    if (waypoints.length < 2) {
+      setNavError('ナビには 2 つ以上の経由地が必要です');
+      return;
+    }
+    if (!('geolocation' in navigator)) {
+      setNavError('このブラウザは現在位置の取得に対応していません');
+      return;
+    }
+    setNavError(null);
+    setNavStarting(true);
+    try {
+      // 現在位置を起点にする（未取得なら出発地から）
+      let origin: [number, number] | null = null;
+      try {
+        const pos = await new Promise<GeolocationPosition>((resolve, reject) => {
+          navigator.geolocation.getCurrentPosition(resolve, reject, {
+            enableHighAccuracy: true,
+            timeout: 10000,
+            maximumAge: 5000,
+          });
+        });
+        origin = [pos.coords.longitude, pos.coords.latitude];
+        setUserLoc({ lng: origin[0], lat: origin[1], accuracy: pos.coords.accuracy });
+      } catch {
+        origin = null; // 位置が取れなければ出発地基準で案内のみ
+      }
+      const points: [number, number][] = origin
+        ? [origin, ...waypoints.map((w) => [w.lng, w.lat] as [number, number])]
+        : waypoints.map((w) => [w.lng, w.lat] as [number, number]);
+      const names = origin
+        ? ['現在地', ...waypoints.map((w) => w.name)]
+        : waypoints.map((w) => w.name);
+
+      const route = await fetchNavRoute(points, names);
+      navPointsRef.current = points;
+      spokenCuesRef.current.clear();
+      lastPosRef.current = null;
+      setNavRoute(route);
+      setNavArrived(false);
+      setNavProgressAt(null);
+      setNavOffsetM(null);
+      startNavWatch();
+      mapHandle.current?.flyTo(points[0][0], points[0][1], 14);
+      if (voiceOnRef.current) speak('ナビゲーションを開始します');
+    } finally {
+      setNavStarting(false);
+    }
+  }, [waypoints, startNavWatch]);
+
+  // 逸脱時: 現在位置から残りの経由地へルートを組み直す
+  const rerouteNav = useCallback(async () => {
+    const route = navRouteRef.current;
+    const at = navProgressAt;
+    const pos = userLoc;
+    if (!route || at === null || !pos) return;
+    // legs[i] は navPoints[i+1] への区間。未到達の経由地だけ残す
+    const targets = route.legs
+      .map((l, i) => ({ leg: l, pt: navPointsRef.current[i + 1] }))
+      .filter((x) => x.leg.endAt > at + 25 && x.pt);
+    if (targets.length === 0) return;
+    const route2 = await fetchNavRoute(
+      [[pos.lng, pos.lat], ...targets.map((x) => x.pt as [number, number])],
+      ['現在地', ...targets.map((x) => x.leg.name)],
+    );
+    navPointsRef.current = [[pos.lng, pos.lat], ...targets.map((x) => x.pt as [number, number])];
+    spokenCuesRef.current.clear();
+    setNavRoute(route2);
+    setNavProgressAt(0);
+    setNavOffsetM(0);
+    setNavArrived(false);
+    if (voiceOnRef.current) speak('現在位置からルートを組み直しました');
+  }, [navProgressAt, userLoc]);
+
+  const toggleNavFollow = useCallback(() => {
+    setFollowing((f) => {
+      const next = !f;
+      mapHandle.current?.setFollow(next);
+      return next;
+    });
+  }, []);
+
+  const toggleVoice = useCallback(() => {
+    setVoiceOn((v) => {
+      const next = !v;
+      if (!next) stopSpeaking();
+      if (next && voiceOnRef.current !== next) speak('音声ガイダンスをオンにしました');
+      return next;
+    });
+  }, []);
+
+  // ナビ終了・アンマウント時に位置計測と音声を止める
+  useEffect(() => {
+    return () => {
+      if (navWatchIdRef.current !== null) {
+        navigator.geolocation.clearWatch(navWatchIdRef.current);
+        navWatchIdRef.current = null;
+      }
+      stopSpeaking();
+    };
+  }, []);
+
+  const navPanelData: NavPanelData | null = navRoute
+    ? (() => {
+        const next = navProgressAt !== null ? nextStepAfter(navRoute, navProgressAt) : null;
+        const leg =
+          navProgressAt !== null ? navRoute.legs.find((l) => l.endAt > navProgressAt + 25) : null;
+        return {
+          route: navRoute,
+          progressAt: navProgressAt,
+          offsetM: navOffsetM,
+          position: userLoc,
+          nextStep: next
+            ? {
+                text:
+                  navProgressAt !== null && next.at - navProgressAt > 0
+                    ? announceText(next, next.at - navProgressAt)
+                    : next.phrase,
+                road: next.road,
+              }
+            : null,
+          nextLeg: leg ? { name: leg.name, distToLeg: leg.endAt - (navProgressAt ?? 0) } : null,
+          arrived: navArrived,
+          voiceOn,
+          geoError: navError,
+          speedKmh: navSpeedKmh,
+        };
+      })()
+    : null;
 
   const totals = useMemo(() => {
     const d = legs.reduce((s, l) => s + l.distanceM, 0);
@@ -458,6 +728,17 @@ export default function App() {
           </div>
         </header>
 
+        {navPanelData && (
+          <NavigationPanel
+            data={navPanelData}
+            onStop={stopNav}
+            onToggleVoice={toggleVoice}
+            onReroute={() => void rerouteNav()}
+            onToggleFollow={toggleNavFollow}
+            following={following}
+          />
+        )}
+
         {shared && (
           <p className="note info">
             <IconInfo size={14} />
@@ -538,6 +819,17 @@ export default function App() {
             <button onClick={addUserPin} disabled={!userLoc} title="現在位置をピンとして追加">
               <IconMapPin size={16} />
               <span>現在地をピンに</span>
+            </button>
+            <button
+              onClick={() => (navRoute ? stopNav() : void startNav())}
+              className={navRoute ? 'primary' : undefined}
+              disabled={waypoints.length < 2 || navStarting}
+              title="現在位置を追跡しながら、音声つきでルート案内します"
+            >
+              <IconNavigation size={16} />
+              <span>
+                {navStarting ? 'ナビ準備中…' : navRoute ? 'ナビ終了' : '音声ナビ開始'}
+              </span>
             </button>
           </div>
           {shareUrl && (
@@ -745,6 +1037,7 @@ export default function App() {
         waypoints={waypoints}
         geometry={geometry}
         userLocation={userLoc}
+        navOverlay={navOverlay}
         onMapClick={addWaypoint}
         onMarkerClick={() => undefined}
         onMarkerDragEnd={dragWaypoint}
