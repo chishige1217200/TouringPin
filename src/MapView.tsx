@@ -15,16 +15,35 @@ export interface MapViewHandle {
   getBounds: () => { west: number; south: number; east: number; north: number };
 }
 
+export interface UserLocation {
+  lng: number;
+  lat: number;
+  accuracy: number; // メートル
+}
+
 export interface MapViewProps {
   waypoints: Waypoint[];
   geometry: [number, number][] | null;
+  userLocation?: UserLocation | null;
   onMapClick: (lng: number, lat: number) => void;
   onMarkerClick: (id: string) => void;
   onMarkerDragEnd: (id: string, lng: number, lat: number) => void;
   handle?: Ref<MapViewHandle>;
 }
 
-export default function MapView({ waypoints, geometry, onMapClick, onMarkerClick, onMarkerDragEnd, handle }: MapViewProps) {
+// 精度円（簡易的な円 polygon）を作る
+function circlePolygon(lng: number, lat: number, radiusM: number, steps = 64): [number, number][] {
+  const points: [number, number][] = [];
+  const dLat = radiusM / 111320;
+  const dLng = radiusM / (111320 * Math.max(0.01, Math.cos((lat * Math.PI) / 180)));
+  for (let i = 0; i <= steps; i++) {
+    const a = (i / steps) * Math.PI * 2;
+    points.push([lng + dLng * Math.cos(a), lat + dLat * Math.sin(a)]);
+  }
+  return points;
+}
+
+export default function MapView({ waypoints, geometry, userLocation, onMapClick, onMarkerClick, onMarkerDragEnd, handle }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const map = () => mapRef.current;
@@ -42,6 +61,46 @@ export default function MapView({ waypoints, geometry, onMapClick, onMarkerClick
     },
   }));
   const markersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
+  const userMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const userLocRef = useRef<UserLocation | null | undefined>(userLocation);
+  userLocRef.current = userLocation;
+
+  // 現在位置マーカーと精度円を地図へ反映（load 完了前でも安全に呼べる）
+  function applyUserLocation(map: maplibregl.Map, loc: UserLocation | null | undefined) {
+    if (!loc) {
+      if (userMarkerRef.current) {
+        userMarkerRef.current.remove();
+        userMarkerRef.current = null;
+      }
+      const src = map.getSource('user-accuracy') as maplibregl.GeoJSONSource | undefined;
+      src?.setData({ type: 'FeatureCollection', features: [] });
+      return;
+    }
+
+    const { lng, lat, accuracy } = loc;
+    if (!userMarkerRef.current) {
+      const el = document.createElement('div');
+      el.className = 'user-marker';
+      el.title = '現在位置';
+      userMarkerRef.current = new maplibregl.Marker({ element: el, anchor: 'center' })
+        .setLngLat([lng, lat])
+        .addTo(map);
+    } else {
+      userMarkerRef.current.setLngLat([lng, lat]);
+    }
+
+    const src = map.getSource('user-accuracy') as maplibregl.GeoJSONSource | undefined;
+    src?.setData({
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          properties: {},
+          geometry: { type: 'Polygon', coordinates: [circlePolygon(lng, lat, Math.min(accuracy, 50000))] },
+        },
+      ],
+    });
+  }
   const draggingRef = useRef<Set<string>>(new Set());
   const callbacks = useRef({ onMapClick, onMarkerClick, onMarkerDragEnd });
   callbacks.current = { onMapClick, onMarkerClick, onMarkerDragEnd };
@@ -78,6 +137,19 @@ export default function MapView({ waypoints, geometry, onMapClick, onMarkerClick
         paint: { 'line-color': '#2563eb', 'line-width': 4 },
         layout: { 'line-cap': 'round', 'line-join': 'round' },
       });
+      // 現在位置の精度円
+      map.addSource('user-accuracy', {
+        type: 'geojson',
+        data: { type: 'FeatureCollection', features: [] },
+      });
+      map.addLayer({
+        id: 'user-accuracy-fill',
+        type: 'fill',
+        source: 'user-accuracy',
+        paint: { 'fill-color': '#2563eb', 'fill-opacity': 0.12 },
+      });
+      // スタイル読込前に現在位置の計測が始まっていた場合はここで反映
+      applyUserLocation(map, userLocRef.current);
     });
 
     mapRef.current = map;
@@ -85,6 +157,7 @@ export default function MapView({ waypoints, geometry, onMapClick, onMarkerClick
       map.remove();
       mapRef.current = null;
       markersRef.current.clear();
+      userMarkerRef.current = null;
     };
   }, []);
 
@@ -152,6 +225,13 @@ export default function MapView({ waypoints, geometry, onMapClick, onMarkerClick
       geometry: { type: 'LineString', coordinates: geometry ?? [] },
     });
   }, [geometry]);
+
+  // Sync 現在位置マーカーと精度円
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    applyUserLocation(map, userLocation);
+  }, [userLocation]);
 
   return <div ref={containerRef} className="map-container" />;
 }

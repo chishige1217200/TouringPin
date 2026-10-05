@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import MapView, { type MapViewHandle } from './MapView';
+import MapView, { type MapViewHandle, type UserLocation } from './MapView';
 import { computeRoute, formatDistance, formatDuration } from './routing';
 import { deleteRoute, listRoutes, saveRoute } from './db';
 import { exportGPX, exportKML } from './export';
@@ -34,8 +34,13 @@ export default function App() {
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [online, setOnline] = useState(() => navigator.onLine);
+  const [userLoc, setUserLoc] = useState<UserLocation | null>(null);
+  const [geoTracking, setGeoTracking] = useState(false);
+  const [geoError, setGeoError] = useState<string | null>(null);
   const mapHandle = useRef<MapViewHandle>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const watchIdRef = useRef<number | null>(null);
+  const flewToUserRef = useRef(false);
 
   useEffect(() => {
     listRoutes().then(setSaved);
@@ -51,6 +56,59 @@ export default function App() {
       window.removeEventListener('offline', off);
     };
   }, []);
+
+  // 現在位置の計測を停止する
+  const stopTracking = useCallback(() => {
+    if (watchIdRef.current !== null) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+      watchIdRef.current = null;
+    }
+    setGeoTracking(false);
+  }, []);
+
+  const startTracking = useCallback(() => {
+    if (!('geolocation' in navigator)) {
+      setGeoError('このブラウザは現在位置の取得に対応していません');
+      return;
+    }
+    setGeoError(null);
+    setGeoTracking(true);
+    flewToUserRef.current = false;
+    watchIdRef.current = navigator.geolocation.watchPosition(
+      (pos) => {
+        const { longitude, latitude, accuracy } = pos.coords;
+        setUserLoc({ lng: longitude, lat: latitude, accuracy });
+        // 初回取得時のみ地図を移動する
+        if (!flewToUserRef.current) {
+          flewToUserRef.current = true;
+          mapHandle.current?.flyTo(longitude, latitude, 13);
+        }
+      },
+      (err) => {
+        setGeoTracking(false);
+        if (watchIdRef.current !== null) {
+          navigator.geolocation.clearWatch(watchIdRef.current);
+          watchIdRef.current = null;
+        }
+        setGeoError(
+          err.code === err.PERMISSION_DENIED
+            ? '位置情報の利用が許可されませんでした（ブラウザの設定で許可してください）'
+            : err.code === err.POSITION_UNAVAILABLE
+              ? '現在位置を取得できませんでした'
+              : '位置情報の取得がタイムアウトしました',
+        );
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 },
+    );
+  }, []);
+
+  const toggleTracking = useCallback(() => {
+    if (geoTracking) stopTracking();
+    else startTracking();
+  }, [geoTracking, startTracking, stopTracking]);
+
+  // ページ離脱時に計測を停止する
+  useEffect(() => stopTracking, [stopTracking]);
 
   const totals = useMemo(() => {
     const d = legs.reduce((s, l) => s + l.distanceM, 0);
@@ -155,6 +213,21 @@ export default function App() {
     },
     [waypoints, recompute],
   );
+
+  // 現在位置をピンとして追加する
+  const addUserPin = useCallback(() => {
+    if (!userLoc) return;
+    const w: Waypoint = {
+      id: newId(),
+      lng: userLoc.lng,
+      lat: userLoc.lat,
+      name: '現在地',
+      category: 'other',
+    };
+    const next = [...waypoints, w];
+    setWaypoints(next);
+    void recompute(next);
+  }, [userLoc, waypoints, recompute]);
 
   const runSearch = useCallback(async () => {
     const q = query.trim();
@@ -293,6 +366,32 @@ export default function App() {
               KML出力
             </button>
           </div>
+          <div className="row">
+            <button
+              onClick={toggleTracking}
+              className={geoTracking ? 'primary' : undefined}
+              title="ブラウザの位置情報を使って現在位置を地図に表示します"
+            >
+              {geoTracking ? '現在位置: 計測中（クリックで停止）' : '現在位置を表示'}
+            </button>
+            <button
+              onClick={() => userLoc && mapHandle.current?.flyTo(userLoc.lng, userLoc.lat, 14)}
+              disabled={!userLoc}
+              title="現在位置へ地図を移動"
+            >
+              ◎
+            </button>
+            <button onClick={addUserPin} disabled={!userLoc} title="現在位置をピンとして追加">
+              現在地をピンに追加
+            </button>
+          </div>
+          {geoError && <p className="warn">{geoError}</p>}
+          {userLoc && (
+            <p className="muted">
+              現在位置: {userLoc.lat.toFixed(5)}, {userLoc.lng.toFixed(5)}（精度 ±
+              {Math.round(userLoc.accuracy)} m）
+            </p>
+          )}
           <div className="stats">
             <span>ピン {waypoints.length} 箇所</span>
             <span>距離 {totals.distanceM > 0 ? formatDistance(totals.distanceM) : '-'}</span>
@@ -420,6 +519,7 @@ export default function App() {
       <MapView
         waypoints={waypoints}
         geometry={geometry}
+        userLocation={userLoc}
         onMapClick={addWaypoint}
         onMarkerClick={() => undefined}
         onMarkerDragEnd={dragWaypoint}
