@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import MapView from './MapView';
 import { computeRoute, formatDistance, formatDuration } from './routing';
 import { deleteRoute, listRoutes, saveRoute } from './db';
+import { optimizeWaypointOrder } from './optimize';
 import {
   CATEGORY_LABEL,
   newId,
@@ -21,6 +22,8 @@ export default function App() {
   const [legs, setLegs] = useState<{ distanceM: number; durationS: number }[]>([]);
   const [fallback, setFallback] = useState(false);
   const [computing, setComputing] = useState(false);
+  const [optimizing, setOptimizing] = useState(false);
+  const [optimizeMsg, setOptimizeMsg] = useState<string | null>(null);
   const [saved, setSaved] = useState<TouringRoute[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
@@ -115,6 +118,29 @@ export default function App() {
     [waypoints, recompute],
   );
 
+  const optimizeOrder = useCallback(async () => {
+    if (waypoints.length < 3) return;
+    setOptimizing(true);
+    setOptimizeMsg(null);
+    try {
+      const before = totals.distanceM;
+      const next = await optimizeWaypointOrder(waypoints);
+      const r = await computeRoute(next);
+      setWaypoints(next);
+      setGeometry(r.geometry.coordinates);
+      setLegs(r.legs);
+      setFallback(r.fallback);
+      const after = r.legs.reduce((s, l) => s + l.distanceM, 0);
+      if (before > 0 && after < before - 1) {
+        setOptimizeMsg(`${formatDistance(before)} → ${formatDistance(after)}`);
+      } else {
+        setOptimizeMsg('これ以上短縮できません');
+      }
+    } finally {
+      setOptimizing(false);
+    }
+  }, [waypoints, totals.distanceM]);
+
   const save = useCallback(async () => {
     const now = Date.now();
     const rec: TouringRoute = {
@@ -179,12 +205,20 @@ export default function App() {
               保存
             </button>
             <button onClick={newRoute}>新規</button>
+            <button
+              onClick={optimizeOrder}
+              disabled={waypoints.length < 3 || optimizing || computing}
+              title="出発地を固定し、2番目以降の順番を組み替えて総距離を短縮します"
+            >
+              {optimizing ? '最適化中…' : '順路最適化'}
+            </button>
           </div>
           <div className="stats">
             <span>ピン {waypoints.length} 箇所</span>
             <span>距離 {totals.distanceM > 0 ? formatDistance(totals.distanceM) : '-'}</span>
             <span>時間 {formatDuration(totals.durationS)}</span>
             {computing && <span className="muted">ルート計算中…</span>}
+            {optimizeMsg && <span className="muted">順路最適化: {optimizeMsg}</span>}
             {fallback && <span className="warn">経路取得失敗（直線表示）</span>}
           </div>
         </section>
