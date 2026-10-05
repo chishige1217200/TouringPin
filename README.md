@@ -10,6 +10,7 @@
 - **Dexie.js（IndexedDB）** — ルートのローカル保存（バックエンド不要）
 - **@placemarkio/tokml** — KML 出力生成
 - **Nominatim**（OpenStreetMap 公開サーバ）— 場所・POI 検索
+- **vite-plugin-pwa**（Workbox）— PWA 化・オフライン閲覧
 
 ## 使い方
 
@@ -39,6 +40,14 @@ npm run dev   # http://localhost:5173
 - **KML** — ルート polyline と番号付きウェイポイントを `@placemarkio/tokml` で生成（Google アース / My Maps に取り込み可）
 - ファイル名はルート名（不正文字は `_` に置換）。すべてブラウザ内で生成するためサーバー不要
 
+## PWA・オフライン閲覧
+
+- Service Worker（Workbox）がアプリ本体（HTML/JS/CSS/アイコン）を precache するため、オフラインでもアプリが起動する
+- 地図スタイル JSON は StaleWhileRevalidate（7 日）、ベクトルタイル・フォント・スプライトは CacheFirst（最大 4000 エントリ / 30 日）でキャッシュ。一度表示したエリアはオフラインでも表示できる
+- オフライン検出時はサイドバーに「オフライン（キャッシュ済み地図のみ表示）」と表示。OSRM・Nominatim はオンライン時のみ利用可
+- ホーム画面に追加するとスタンドアロン表示で起動できる（アイコンは `scripts/make-icons.ps1` で生成、`public/icons/` に配置）
+- オフライン動作の確認は `npm run build && npm run preview` の本番プレビューで行う（開発サーバーでは Service Worker を有効化していない）
+
 ## 主なファイル
 
 - `src/App.tsx` — 状態管理とサイドバー UI
@@ -52,4 +61,6 @@ npm run dev   # http://localhost:5173
 
 ## 今後の拡張候補
 
-- PWA 化（オフライン閲覧）
+- ルート共有リンク（URL にルートデータをエンコードして共有）
+- 高低差プロファイル・1 日あたりの走行距離分割
+- 複数ルートの整理（タグ・並び替え）

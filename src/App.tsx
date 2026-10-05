@@ -33,11 +33,23 @@ export default function App() {
   const [poiResults, setPoiResults] = useState<PoiResult[]>([]);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
+  const [online, setOnline] = useState(() => navigator.onLine);
   const mapHandle = useRef<MapViewHandle>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     listRoutes().then(setSaved);
+  }, []);
+
+  useEffect(() => {
+    const on = () => setOnline(true);
+    const off = () => setOnline(false);
+    window.addEventListener('online', on);
+    window.addEventListener('offline', off);
+    return () => {
+      window.removeEventListener('online', on);
+      window.removeEventListener('offline', off);
+    };
   }, []);
 
   const totals = useMemo(() => {
@@ -287,6 +299,7 @@ export default function App() {
             <span>時間 {formatDuration(totals.durationS)}</span>
             {computing && <span className="muted">ルート計算中…</span>}
             {optimizeMsg && <span className="muted">順路最適化: {optimizeMsg}</span>}
+            {!online && <span className="warn">オフライン（キャッシュ済み地図のみ表示）</span>}
             {fallback && <span className="warn">経路取得失敗（直線表示）</span>}
           </div>
         </section>

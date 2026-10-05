@@ -2,6 +2,11 @@ import { useEffect, useImperativeHandle, useRef, type Ref } from 'react';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { CATEGORY_COLOR, type Waypoint } from './types';
+// 本番ビルドでは maplibre 内の import.meta.url からの worker 解決が壊れるため、
+// Vite に worker をバンドルさせてその URL を明示的に指定する
+import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
+
+maplibregl.setWorkerUrl(maplibreWorkerUrl);
 
 const STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
 
