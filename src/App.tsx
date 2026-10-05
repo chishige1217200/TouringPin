@@ -22,6 +22,7 @@ import {
   IconInfo,
   IconList,
   IconMapPin,
+  IconPencil,
   IconPlus,
   IconRoute,
   IconSave,
@@ -69,6 +70,8 @@ export default function App() {
   const [shareUrl, setShareUrl] = useState<string | null>(null);
   const [shareMsg, setShareMsg] = useState<string | null>(null);
   const [shared, setShared] = useState(false); // 共有リンクから読み込んだルート
+  // モバイル（上下分割レイアウト）でサイドバーパネルを開くかどうか
+  const [panelOpen, setPanelOpen] = useState(false);
   const mapHandle = useRef<MapViewHandle>(null);
   const abortRef = useRef<AbortController | null>(null);
   const watchIdRef = useRef<number | null>(null);
@@ -419,9 +422,17 @@ export default function App() {
   }, []);
 
   return (
-    <div className="app">
+    <div className={`app${panelOpen ? ' panel-open' : ''}`}>
       <aside className="sidebar">
         <header className="side-head">
+          <button
+            className="panel-handle"
+            onClick={() => setPanelOpen((o) => !o)}
+            title={panelOpen ? '地図を大きく表示' : 'ルート編集パネルを開く'}
+          >
+            {panelOpen ? <IconChevronDown size={14} /> : <IconChevronUp size={14} />}
+            {panelOpen ? '地図を表示' : 'ルート編集パネル'}
+          </button>
           <h1>
             <IconRoute size={19} /> TouringPin
           </h1>
@@ -669,6 +680,16 @@ export default function App() {
                     {w.name}
                   </span>
                 )}
+                <button
+                  className="icon-btn"
+                  title="名称を編集"
+                  onClick={() => {
+                    setEditingId(w.id);
+                    setEditName(w.name);
+                  }}
+                >
+                  <IconPencil size={13} />
+                </button>
                 <select
                   value={w.category}
                   onChange={(e) => changeCategory(w.id, e.target.value as Category)}

@@ -12,6 +12,7 @@ body {
 .app {
   display: flex;
   height: 100vh;
+  height: 100dvh; /* モバイルブラウザのアドレスバーを考慮（非対応ブラウザは 100vh） */
 }
 
 .sidebar {
@@ -411,4 +412,116 @@ button.icon-btn {
   background: #2563eb;
   border: 3px solid #fff;
   box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.3), 0 1px 6px rgba(0, 0, 0, 0.4);
+}
+
+/* モバイル用パネル開閉ハンドル（デスクトップでは非表示） */
+.panel-handle {
+  display: none;
+  width: 100%;
+  margin: 0 0 8px;
+  padding: 7px;
+  background: #f3f4f6;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  font-size: 12px;
+  color: #374151;
+}
+
+/* ---------- スマートフォン（上下分割レイアウト） ---------- */
+@media (max-width: 720px) {
+  .app {
+    flex-direction: column;
+  }
+
+  /* 地図を上、サイドバーを下に配置 */
+  .map-container {
+    order: -1;
+    flex: 1;
+    min-height: 0;
+  }
+
+  .sidebar {
+    width: 100%;
+    min-width: 0;
+    max-height: 46%;
+    padding: 0 12px 12px;
+    border-right: none;
+    border-top: 1px solid #d1d5db;
+    box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.08);
+  }
+
+  .app.panel-open .sidebar {
+    max-height: 82%;
+  }
+
+  /* パネルを閉じたときはヘッダー（タイトル + サマリー + ハンドル）だけの帯に畳む */
+  .app:not(.panel-open) .sidebar > :not(.side-head) {
+    display: none;
+  }
+
+  .side-head {
+    margin: 0 -12px;
+    padding: 8px 12px 8px;
+  }
+
+  .sidebar h1 {
+    font-size: 17px;
+    margin: 0 0 6px;
+  }
+
+  .sidebar h2 {
+    margin: 14px 0 6px;
+  }
+
+  .panel-handle {
+    display: inline-flex;
+  }
+
+  /* タッチ操作向け: 入力欄は 16px（iOS の自動ズーム防止）、ボタンは大きめに */
+  input,
+  select {
+    font-size: 16px;
+    padding: 8px;
+  }
+
+  .title-input {
+    font-size: 16px;
+  }
+
+  button {
+    min-height: 38px;
+    touch-action: manipulation;
+  }
+
+  button.icon-btn {
+    padding: 8px;
+    min-height: 36px;
+    min-width: 36px;
+  }
+
+  .tool-grid button {
+    padding: 10px 4px;
+  }
+
+  /* 経由地行が狭い幅で折り返せるようにする */
+  .waypoint-list li {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .waypoint-list .wp-name {
+    flex: 1 1 30%;
+  }
+
+  .waypoint-list select {
+    width: auto;
+    max-width: 110px;
+  }
+
+  /* 地図上のピンをやや大きく（タップしやすく） */
+  .pin-marker {
+    width: 30px;
+    height: 30px;
+    font-size: 12px;
+  }
 }
