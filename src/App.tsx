@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import MapView from './MapView';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import MapView, { type MapViewHandle } from './MapView';
 import { computeRoute, formatDistance, formatDuration } from './routing';
 import { deleteRoute, listRoutes, saveRoute } from './db';
 import { exportGPX, exportKML } from './export';
 import { optimizeWaypointOrder } from './optimize';
+import { searchPlaces, type PoiResult } from './search';
 import {
   CATEGORY_LABEL,
   newId,
@@ -28,6 +29,12 @@ export default function App() {
   const [saved, setSaved] = useState<TouringRoute[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
+  const [query, setQuery] = useState('');
+  const [poiResults, setPoiResults] = useState<PoiResult[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const mapHandle = useRef<MapViewHandle>(null);
+  const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     listRoutes().then(setSaved);
@@ -118,6 +125,50 @@ export default function App() {
     },
     [waypoints, recompute],
   );
+
+  const addPoi = useCallback(
+    (poi: PoiResult) => {
+      const w: Waypoint = {
+        id: newId(),
+        lng: poi.lng,
+        lat: poi.lat,
+        name: poi.name,
+        category: poi.category,
+        memo: poi.address || undefined,
+      };
+      const next = [...waypoints, w];
+      setWaypoints(next);
+      mapHandle.current?.flyTo(poi.lng, poi.lat);
+      void recompute(next);
+    },
+    [waypoints, recompute],
+  );
+
+  const runSearch = useCallback(async () => {
+    const q = query.trim();
+    if (!q) {
+      setPoiResults([]);
+      setSearchError(null);
+      return;
+    }
+    abortRef.current?.abort();
+    const ac = new AbortController();
+    abortRef.current = ac;
+    setSearching(true);
+    setSearchError(null);
+    try {
+      const bounds = mapHandle.current?.getBounds();
+      const results = await searchPlaces(q, bounds, ac.signal);
+      if (!ac.signal.aborted) {
+        setPoiResults(results);
+        if (results.length === 0) setSearchError('該当する場所が見つかりませんでした');
+      }
+    } catch (e) {
+      if ((e as Error).name !== 'AbortError') setSearchError('検索に失敗しました。時間をおいて再試行してください');
+    } finally {
+      if (abortRef.current === ac) setSearching(false);
+    }
+  }, [query]);
 
   const optimizeOrder = useCallback(async () => {
     if (waypoints.length < 3) return;
@@ -241,6 +292,51 @@ export default function App() {
         </section>
 
         <section>
+          <h2>場所・POI 検索</h2>
+          <form
+            className="row"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void runSearch();
+            }}
+          >
+            <input
+              className="search-input"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="例: 道後温泉, 舞子浜, セブンイレブン"
+            />
+            <button className="primary" type="submit" disabled={searching || !query.trim()}>
+              {searching ? '検索中…' : '検索'}
+            </button>
+          </form>
+          {searchError && <p className="warn">{searchError}</p>}
+          {poiResults.length > 0 && (
+            <ul className="poi-list">
+              {poiResults.map((p) => (
+                <li key={p.placeId}>
+                  <button
+                    className="poi-open"
+                    title={`${p.address}\nクリックでピンとして追加`}
+                    onClick={() => addPoi(p)}
+                  >
+                    <strong>{p.name}</strong>
+                    <span className="muted">{p.address}</span>
+                  </button>
+                  <button
+                    title="この場所へ地図を移動"
+                    onClick={() => mapHandle.current?.flyTo(p.lng, p.lat)}
+                  >
+                    ◎
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="muted">検索結果をクリックするとピンとして追加されます。</p>
+        </section>
+
+        <section>
           <h2>経由地（地図クリックで追加）</h2>
           <ol className="waypoint-list">
             {waypoints.map((w, i) => (
@@ -314,6 +410,7 @@ export default function App() {
         onMapClick={addWaypoint}
         onMarkerClick={() => undefined}
         onMarkerDragEnd={dragWaypoint}
+        handle={mapHandle}
       />
     </div>
   );

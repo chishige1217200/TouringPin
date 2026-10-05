@@ -1,9 +1,14 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useImperativeHandle, useRef, type Ref } from 'react';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { CATEGORY_COLOR, type Waypoint } from './types';
 
 const STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
+
+export interface MapViewHandle {
+  flyTo: (lng: number, lat: number, zoom?: number) => void;
+  getBounds: () => { west: number; south: number; east: number; north: number };
+}
 
 export interface MapViewProps {
   waypoints: Waypoint[];
@@ -11,11 +16,26 @@ export interface MapViewProps {
   onMapClick: (lng: number, lat: number) => void;
   onMarkerClick: (id: string) => void;
   onMarkerDragEnd: (id: string, lng: number, lat: number) => void;
+  handle?: Ref<MapViewHandle>;
 }
 
-export default function MapView({ waypoints, geometry, onMapClick, onMarkerClick, onMarkerDragEnd }: MapViewProps) {
+export default function MapView({ waypoints, geometry, onMapClick, onMarkerClick, onMarkerDragEnd, handle }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
+  const map = () => mapRef.current;
+
+  useImperativeHandle(handle, () => ({
+    flyTo: (lng, lat, zoom) => {
+      const m = map();
+      if (!m) return;
+      m.flyTo({ center: [lng, lat], zoom: zoom ?? Math.max(m.getZoom(), 12), speed: 1.4 });
+    },
+    getBounds: () => {
+      const b = map()?.getBounds();
+      if (!b) return { west: -180, south: -90, east: 180, north: 90 };
+      return { west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() };
+    },
+  }));
   const markersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
   const draggingRef = useRef<Set<string>>(new Set());
   const callbacks = useRef({ onMapClick, onMarkerClick, onMarkerDragEnd });

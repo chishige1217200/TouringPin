@@ -183,6 +183,49 @@ button.danger {
   height: 100%;
 }
 
+.search-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.poi-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.poi-list li {
+  display: flex;
+  gap: 6px;
+  align-items: stretch;
+}
+
+.poi-open {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.poi-open strong {
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.poi-open .muted {
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* 番号付きピン（カテゴリ色） */
 .pin-marker {
   width: 26px;
