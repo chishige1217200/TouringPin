@@ -106,6 +106,15 @@ export default function App() {
     [waypoints],
   );
 
+  const dragWaypoint = useCallback(
+    (id: string, lng: number, lat: number) => {
+      const next = waypoints.map((w) => (w.id === id ? { ...w, lng, lat } : w));
+      setWaypoints(next);
+      void recompute(next);
+    },
+    [waypoints, recompute],
+  );
+
   const save = useCallback(async () => {
     const now = Date.now();
     const rec: TouringRoute = {
@@ -253,6 +262,7 @@ export default function App() {
         geometry={geometry}
         onMapClick={addWaypoint}
         onMarkerClick={() => undefined}
+        onMarkerDragEnd={dragWaypoint}
       />
     </div>
   );

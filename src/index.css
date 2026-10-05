@@ -198,3 +198,13 @@ button.danger {
   font-weight: 700;
   cursor: pointer;
 }
+
+.pin-marker:hover {
+  cursor: grab;
+}
+
+.pin-marker.dragging {
+  cursor: grabbing;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+  transform: scale(1.15);
+}

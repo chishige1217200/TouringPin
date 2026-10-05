@@ -10,14 +10,16 @@ export interface MapViewProps {
   geometry: [number, number][] | null;
   onMapClick: (lng: number, lat: number) => void;
   onMarkerClick: (id: string) => void;
+  onMarkerDragEnd: (id: string, lng: number, lat: number) => void;
 }
 
-export default function MapView({ waypoints, geometry, onMapClick, onMarkerClick }: MapViewProps) {
+export default function MapView({ waypoints, geometry, onMapClick, onMarkerClick, onMarkerDragEnd }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const markersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
-  const callbacks = useRef({ onMapClick, onMarkerClick });
-  callbacks.current = { onMapClick, onMarkerClick };
+  const draggingRef = useRef<Set<string>>(new Set());
+  const callbacks = useRef({ onMapClick, onMarkerClick, onMarkerDragEnd });
+  callbacks.current = { onMapClick, onMarkerClick, onMarkerDragEnd };
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -90,14 +92,27 @@ export default function MapView({ waypoints, geometry, onMapClick, onMarkerClick
         el.style.background = CATEGORY_COLOR[w.category];
         el.textContent = String(i + 1);
         el.title = w.name;
-        const m = new maplibregl.Marker({ element: el, anchor: 'bottom' })
+        const m = new maplibregl.Marker({ element: el, anchor: 'bottom', draggable: true })
           .setLngLat([w.lng, w.lat])
           .addTo(map);
-        m.getElement().addEventListener('click', (ev) => {
-          ev.stopPropagation();
-          callbacks.current.onMarkerClick(w.id);
+        const id = w.id;
+        m.on('dragstart', () => {
+          draggingRef.current.add(id);
+          el.classList.add('dragging');
         });
-        existing.set(w.id, m);
+        m.on('dragend', () => {
+          el.classList.remove('dragging');
+          const { lng, lat } = m.getLngLat();
+          // ドラッグ直後の map クリック（誤って新ピンを追加する）とマーカークリックを無視する
+          setTimeout(() => draggingRef.current.delete(id), 0);
+          callbacks.current.onMarkerDragEnd(id, lng, lat);
+        });
+        el.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          if (draggingRef.current.has(id)) return;
+          callbacks.current.onMarkerClick(id);
+        });
+        existing.set(id, m);
       }
     });
   }, [waypoints]);
