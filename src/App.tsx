@@ -1,0 +1,259 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import MapView from './MapView';
+import { computeRoute, formatDistance, formatDuration } from './routing';
+import { deleteRoute, listRoutes, saveRoute } from './db';
+import {
+  CATEGORY_LABEL,
+  newId,
+  type Category,
+  type TouringRoute,
+  type Waypoint,
+} from './types';
+
+const CATEGORIES = Object.keys(CATEGORY_LABEL) as Category[];
+
+export default function App() {
+  const [routeId, setRouteId] = useState<string>(() => newId());
+  const [title, setTitle] = useState('無題のルート');
+  const [date, setDate] = useState('');
+  const [waypoints, setWaypoints] = useState<Waypoint[]>([]);
+  const [geometry, setGeometry] = useState<[number, number][] | null>(null);
+  const [legs, setLegs] = useState<{ distanceM: number; durationS: number }[]>([]);
+  const [fallback, setFallback] = useState(false);
+  const [computing, setComputing] = useState(false);
+  const [saved, setSaved] = useState<TouringRoute[]>([]);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editName, setEditName] = useState('');
+
+  useEffect(() => {
+    listRoutes().then(setSaved);
+  }, []);
+
+  const totals = useMemo(() => {
+    const d = legs.reduce((s, l) => s + l.distanceM, 0);
+    const t = legs.reduce((s, l) => s + l.durationS, 0);
+    return { distanceM: d, durationS: t };
+  }, [legs]);
+
+  const recompute = useCallback(async (wps: Waypoint[]) => {
+    if (wps.length < 2) {
+      setGeometry(wps.map((w) => [w.lng, w.lat]));
+      setLegs([]);
+      setFallback(false);
+      return;
+    }
+    setComputing(true);
+    try {
+      const r = await computeRoute(wps);
+      setGeometry(r.geometry.coordinates);
+      setLegs(r.legs);
+      setFallback(r.fallback);
+    } finally {
+      setComputing(false);
+    }
+  }, []);
+
+  const addWaypoint = useCallback(
+    (lng: number, lat: number) => {
+      const w: Waypoint = {
+        id: newId(),
+        lng,
+        lat,
+        name: `地点 ${waypoints.length + 1}`,
+        category: 'other',
+      };
+      const next = [...waypoints, w];
+      setWaypoints(next);
+      void recompute(next);
+    },
+    [waypoints, recompute],
+  );
+
+  const removeWaypoint = useCallback(
+    (id: string) => {
+      const next = waypoints.filter((w) => w.id !== id);
+      setWaypoints(next);
+      void recompute(next);
+    },
+    [waypoints, recompute],
+  );
+
+  const moveWaypoint = useCallback(
+    (index: number, dir: -1 | 1) => {
+      const next = [...waypoints];
+      const j = index + dir;
+      if (j < 0 || j >= next.length) return;
+      [next[index], next[j]] = [next[j], next[index]];
+      setWaypoints(next);
+      void recompute(next);
+    },
+    [waypoints, recompute],
+  );
+
+  const updateWaypoint = useCallback(
+    (id: string, patch: Partial<Waypoint>) => {
+      const next = waypoints.map((w) => (w.id === id ? { ...w, ...patch } : w));
+      setWaypoints(next);
+    },
+    [waypoints],
+  );
+
+  const changeCategory = useCallback(
+    (id: string, category: Category) => {
+      const next = waypoints.map((w) => (w.id === id ? { ...w, category } : w));
+      setWaypoints(next);
+    },
+    [waypoints],
+  );
+
+  const save = useCallback(async () => {
+    const now = Date.now();
+    const rec: TouringRoute = {
+      id: routeId,
+      title: title.trim() || '無題のルート',
+      date: date || undefined,
+      waypoints,
+      geometry: geometry ? { type: 'LineString', coordinates: geometry } : undefined,
+      distanceM: totals.distanceM,
+      durationS: totals.durationS,
+      createdAt: saved.find((r) => r.id === routeId)?.createdAt ?? now,
+      updatedAt: now,
+    };
+    await saveRoute(rec);
+    setSaved(await listRoutes());
+  }, [routeId, title, date, waypoints, geometry, totals, saved]);
+
+  const load = useCallback(
+    async (rec: TouringRoute) => {
+      setRouteId(rec.id);
+      setTitle(rec.title);
+      setDate(rec.date ?? '');
+      setWaypoints(rec.waypoints);
+      setGeometry(rec.geometry?.coordinates ?? null);
+      setLegs([]);
+      setFallback(false);
+      if (rec.waypoints.length >= 2) await recompute(rec.waypoints);
+    },
+    [recompute],
+  );
+
+  const newRoute = useCallback(() => {
+    setRouteId(newId());
+    setTitle('無題のルート');
+    setDate('');
+    setWaypoints([]);
+    setGeometry(null);
+    setLegs([]);
+    setFallback(false);
+  }, []);
+
+  const removeSaved = useCallback(async (id: string) => {
+    await deleteRoute(id);
+    setSaved(await listRoutes());
+  }, []);
+
+  return (
+    <div className="app">
+      <aside className="sidebar">
+        <h1>TouringPin</h1>
+
+        <section>
+          <input
+            className="title-input"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="ルート名"
+          />
+          <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+          <div className="row">
+            <button className="primary" onClick={save} disabled={waypoints.length === 0}>
+              保存
+            </button>
+            <button onClick={newRoute}>新規</button>
+          </div>
+          <div className="stats">
+            <span>ピン {waypoints.length} 箇所</span>
+            <span>距離 {totals.distanceM > 0 ? formatDistance(totals.distanceM) : '-'}</span>
+            <span>時間 {formatDuration(totals.durationS)}</span>
+            {computing && <span className="muted">ルート計算中…</span>}
+            {fallback && <span className="warn">経路取得失敗（直線表示）</span>}
+          </div>
+        </section>
+
+        <section>
+          <h2>経由地（地図クリックで追加）</h2>
+          <ol className="waypoint-list">
+            {waypoints.map((w, i) => (
+              <li key={w.id}>
+                <span className="order">{i + 1}</span>
+                {editingId === w.id ? (
+                  <input
+                    autoFocus
+                    value={editName}
+                    onChange={(e) => setEditName(e.target.value)}
+                    onBlur={() => {
+                      updateWaypoint(w.id, { name: editName || w.name });
+                      setEditingId(null);
+                    }}
+                    onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+                  />
+                ) : (
+                  <span
+                    className="wp-name"
+                    onDoubleClick={() => {
+                      setEditingId(w.id);
+                      setEditName(w.name);
+                    }}
+                  >
+                    {w.name}
+                  </span>
+                )}
+                <select
+                  value={w.category}
+                  onChange={(e) => changeCategory(w.id, e.target.value as Category)}
+                >
+                  {CATEGORIES.map((c) => (
+                    <option key={c} value={c}>
+                      {CATEGORY_LABEL[c]}
+                    </option>
+                  ))}
+                </select>
+                <button title="上へ" onClick={() => moveWaypoint(i, -1)}>↑</button>
+                <button title="下へ" onClick={() => moveWaypoint(i, 1)}>↓</button>
+                <button title="削除" className="danger" onClick={() => removeWaypoint(w.id)}>✕</button>
+              </li>
+            ))}
+          </ol>
+          {waypoints.length === 0 && (
+            <p className="muted">地図をクリックしてピンを追加してください。</p>
+          )}
+        </section>
+
+        <section>
+          <h2>保存済みルート（{saved.length}）</h2>
+          <ul className="saved-list">
+            {saved.map((r) => (
+              <li key={r.id}>
+                <button className="saved-open" onClick={() => load(r)}>
+                  <strong>{r.title}</strong>
+                  <span className="muted">
+                    {r.waypoints.length}箇所 ・ {r.distanceM ? formatDistance(r.distanceM) : '-'}
+                    {r.date ? ` ・ ${r.date}` : ''}
+                  </span>
+                </button>
+                <button className="danger" title="削除" onClick={() => removeSaved(r.id)}>✕</button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      </aside>
+
+      <MapView
+        waypoints={waypoints}
+        geometry={geometry}
+        onMapClick={addWaypoint}
+        onMarkerClick={() => undefined}
+      />
+    </div>
+  );
+}

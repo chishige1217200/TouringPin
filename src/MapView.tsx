@@ -1,0 +1,116 @@
+import { useEffect, useRef } from 'react';
+import * as maplibregl from 'maplibre-gl';
+import 'maplibre-gl/dist/maplibre-gl.css';
+import { CATEGORY_COLOR, type Waypoint } from './types';
+
+const STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
+
+export interface MapViewProps {
+  waypoints: Waypoint[];
+  geometry: [number, number][] | null;
+  onMapClick: (lng: number, lat: number) => void;
+  onMarkerClick: (id: string) => void;
+}
+
+export default function MapView({ waypoints, geometry, onMapClick, onMarkerClick }: MapViewProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<maplibregl.Map | null>(null);
+  const markersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
+  const callbacks = useRef({ onMapClick, onMarkerClick });
+  callbacks.current = { onMapClick, onMarkerClick };
+
+  useEffect(() => {
+    if (!containerRef.current || mapRef.current) return;
+    const map = new maplibregl.Map({
+      container: containerRef.current,
+      style: STYLE_URL,
+      center: [138.0, 36.0], // 日本中央付近
+      zoom: 6,
+    });
+    map.addControl(new maplibregl.NavigationControl(), 'top-right');
+    map.addControl(new maplibregl.ScaleControl({ maxWidth: 120 }), 'bottom-left');
+
+    map.on('click', (e) => callbacks.current.onMapClick(e.lngLat.lng, e.lngLat.lat));
+
+    map.once('load', () => {
+      map.addSource('route', {
+        type: 'geojson',
+        data: { type: 'Feature', geometry: { type: 'LineString', coordinates: [] } },
+      });
+      map.addLayer({
+        id: 'route-casing',
+        type: 'line',
+        source: 'route',
+        paint: { 'line-color': '#1e3a8a', 'line-width': 8, 'line-opacity': 0.5 },
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+      });
+      map.addLayer({
+        id: 'route-line',
+        type: 'line',
+        source: 'route',
+        paint: { 'line-color': '#2563eb', 'line-width': 4 },
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+      });
+    });
+
+    mapRef.current = map;
+    return () => {
+      map.remove();
+      mapRef.current = null;
+      markersRef.current.clear();
+    };
+  }, []);
+
+  // Sync markers
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const existing = markersRef.current;
+    const wanted = new Set(waypoints.map((w) => w.id));
+
+    for (const [id, marker] of existing) {
+      if (!wanted.has(id)) {
+        marker.remove();
+        existing.delete(id);
+      }
+    }
+
+    waypoints.forEach((w, i) => {
+      const marker = existing.get(w.id);
+      if (marker) {
+        // Update in place: position, number, color, tooltip
+        marker.setLngLat([w.lng, w.lat]);
+        const el = marker.getElement();
+        el.textContent = String(i + 1);
+        (el as HTMLElement).style.background = CATEGORY_COLOR[w.category];
+        el.title = w.name;
+      } else {
+        const el = document.createElement('div');
+        el.className = 'pin-marker';
+        el.style.background = CATEGORY_COLOR[w.category];
+        el.textContent = String(i + 1);
+        el.title = w.name;
+        const m = new maplibregl.Marker({ element: el, anchor: 'bottom' })
+          .setLngLat([w.lng, w.lat])
+          .addTo(map);
+        m.getElement().addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          callbacks.current.onMarkerClick(w.id);
+        });
+        existing.set(w.id, m);
+      }
+    });
+  }, [waypoints]);
+
+  // Sync route line
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !map.getSource('route')) return;
+    (map.getSource('route') as maplibregl.GeoJSONSource).setData({
+      type: 'Feature',
+      geometry: { type: 'LineString', coordinates: geometry ?? [] },
+    });
+  }, [geometry]);
+
+  return <div ref={containerRef} className="map-container" />;
+}
