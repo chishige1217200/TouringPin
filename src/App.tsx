@@ -7,6 +7,7 @@ import {
   guidanceCue,
   haversine,
   nextStepAfter,
+  pointAtDistance,
   projectOnRoute,
   splitRouteAt,
   type NavRoute,
@@ -96,6 +97,9 @@ export default function App() {
   const [navError, setNavError] = useState<string | null>(null);
   const [navOverlay, setNavOverlay] = useState<NavOverlay | null>(null);
   const [navSpeedKmh, setNavSpeedKmh] = useState<number | null>(null);
+  // シミュレーション: 位置情報の代わりに仮想位置をルート上を走らせる
+  const [simActive, setSimActive] = useState(false);
+  const [simSpeedKmh, setSimSpeedKmh] = useState(60);
   const mapHandle = useRef<MapViewHandle>(null);
   const abortRef = useRef<AbortController | null>(null);
   const watchIdRef = useRef<number | null>(null);
@@ -107,6 +111,9 @@ export default function App() {
   const navPointsRef = useRef<[number, number][]>([]);
   const voiceOnRef = useRef(voiceOn);
   const lastPosRef = useRef<{ lng: number; lat: number; t: number } | null>(null);
+  const simTimerRef = useRef<number | null>(null);
+  const simAtRef = useRef(0);
+  const simSpeedRef = useRef(60 / 3.6); // m/s
 
   // 位置情報のコールバック（非同期）から最新の値を参照できるようにする
   useEffect(() => {
@@ -206,6 +213,11 @@ export default function App() {
       navigator.geolocation.clearWatch(navWatchIdRef.current);
       navWatchIdRef.current = null;
     }
+    if (simTimerRef.current !== null) {
+      window.clearInterval(simTimerRef.current);
+      simTimerRef.current = null;
+    }
+    setSimActive(false);
     stopSpeaking();
     mapHandle.current?.setFollow(false);
     setNavRoute(null);
@@ -219,10 +231,9 @@ export default function App() {
     lastPosRef.current = null;
   }, []);
 
-  // 位置情報 1 件をルート上に射影し、進行状況と音声案内を更新する
-  const handleNavPosition = useCallback((pos: GeolocationPosition) => {
+  // 位置 1 件をルート上に射影し、進行状況と音声案内を更新する（実測・シミュレーション共通）
+  const handleNavFix = useCallback((longitude: number, latitude: number, accuracy: number) => {
     const route = navRouteRef.current;
-    const { longitude, latitude, accuracy } = pos.coords;
     setUserLoc({ lng: longitude, lat: latitude, accuracy });
 
     if (!route) return;
@@ -271,6 +282,11 @@ export default function App() {
           navigator.geolocation.clearWatch(navWatchIdRef.current);
           navWatchIdRef.current = null;
         }
+        if (simTimerRef.current !== null) {
+          window.clearInterval(simTimerRef.current);
+          simTimerRef.current = null;
+          setSimActive(false);
+        }
         mapHandle.current?.setFollow(false);
       }
       return;
@@ -288,7 +304,7 @@ export default function App() {
       navWatchIdRef.current = null;
     }
     navWatchIdRef.current = navigator.geolocation.watchPosition(
-      handleNavPosition,
+      (pos) => handleNavFix(pos.coords.longitude, pos.coords.latitude, pos.coords.accuracy),
       (err) => {
         setNavError(
           err.code === err.PERMISSION_DENIED
@@ -300,7 +316,59 @@ export default function App() {
       },
       { enableHighAccuracy: true, timeout: 15000, maximumAge: 2000 },
     );
-  }, [handleNavPosition]);
+  }, [handleNavFix]);
+
+  const stopSim = useCallback(() => {
+    if (simTimerRef.current !== null) {
+      window.clearInterval(simTimerRef.current);
+      simTimerRef.current = null;
+    }
+    setSimActive(false);
+  }, []);
+
+  // シミュレーション: 経由地順のルートを仮想走行し、音声案内・到着判定を確認する
+  const startSimNav = useCallback(async () => {
+    if (waypoints.length < 2) {
+      setNavError('ナビには 2 つ以上の経由地が必要です');
+      return;
+    }
+    setNavError(null);
+    setNavStarting(true);
+    try {
+      // 実ナビの計測が残っていれば止める
+      if (navWatchIdRef.current !== null) {
+        navigator.geolocation.clearWatch(navWatchIdRef.current);
+        navWatchIdRef.current = null;
+      }
+      const points = waypoints.map((w) => [w.lng, w.lat] as [number, number]);
+      const names = waypoints.map((w) => w.name);
+      const route = await fetchNavRoute(points, names);
+      navPointsRef.current = points;
+      spokenCuesRef.current.clear();
+      lastPosRef.current = null;
+      setNavRoute(route);
+      setNavArrived(false);
+      setNavOffsetM(0);
+      setSimActive(true);
+
+      // 仮想位置を 1 秒ごとに simSpeedKmh で進める
+      simAtRef.current = 0;
+      simSpeedRef.current = simSpeedKmh / 3.6;
+      const tick = () => {
+        const r = navRouteRef.current;
+        if (!r) return;
+        simAtRef.current = Math.min(r.distanceM, simAtRef.current + simSpeedRef.current);
+        const pt = pointAtDistance(r.coords, r.cum, simAtRef.current);
+        handleNavFix(pt[0], pt[1], 5);
+      };
+      simTimerRef.current = window.setInterval(tick, 1000);
+      tick();
+      mapHandle.current?.flyTo(points[0][0], points[0][1], 12);
+      if (voiceOnRef.current) speak('シミュレーションを開始します');
+    } finally {
+      setNavStarting(false);
+    }
+  }, [waypoints, simSpeedKmh, handleNavFix]);
 
   // ルート編集時の経由地順で、現在位置からナビを開始する
   const startNav = useCallback(async () => {
@@ -312,6 +380,7 @@ export default function App() {
       setNavError('このブラウザは現在位置の取得に対応していません');
       return;
     }
+    stopSim(); // 実ナビとシミュレーションは同時に行わない
     setNavError(null);
     setNavStarting(true);
     try {
@@ -351,7 +420,7 @@ export default function App() {
     } finally {
       setNavStarting(false);
     }
-  }, [waypoints, startNavWatch]);
+  }, [waypoints, startNavWatch, stopSim]);
 
   // 逸脱時: 現在位置から残りの経由地へルートを組み直す
   const rerouteNav = useCallback(async () => {
@@ -400,6 +469,10 @@ export default function App() {
       if (navWatchIdRef.current !== null) {
         navigator.geolocation.clearWatch(navWatchIdRef.current);
         navWatchIdRef.current = null;
+      }
+      if (simTimerRef.current !== null) {
+        window.clearInterval(simTimerRef.current);
+        simTimerRef.current = null;
       }
       stopSpeaking();
     };
@@ -831,6 +904,34 @@ export default function App() {
                 {navStarting ? 'ナビ準備中…' : navRoute ? 'ナビ終了' : '音声ナビ開始'}
               </span>
             </button>
+            <button
+              onClick={() => (simActive ? stopSim() : void startSimNav())}
+              className={simActive ? 'primary' : undefined}
+              disabled={waypoints.length < 2 || navStarting}
+              title="位置情報を使わず、経由地順に仮想走行して音声案内を確認します"
+            >
+              <IconZap size={16} />
+              <span>{simActive ? 'シミュ停止' : 'シミュレーション'}</span>
+            </button>
+            {simActive && (
+              <label className="sim-speed">
+                速度
+                <select
+                  value={simSpeedKmh}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    setSimSpeedKmh(v);
+                    simSpeedRef.current = v / 3.6;
+                  }}
+                >
+                  <option value={20}>20 km/h</option>
+                  <option value={40}>40 km/h</option>
+                  <option value={60}>60 km/h</option>
+                  <option value={120}>120 km/h</option>
+                  <option value={300}>300 km/h</option>
+                </select>
+              </label>
+            )}
           </div>
           {shareUrl && (
             <input

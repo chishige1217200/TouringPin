@@ -419,6 +419,24 @@ export function splitRouteAt(
   };
 }
 
+/** ルート上の進行距離 at（m）に対応する座標（シミュレーションの仮想位置用） */
+export function pointAtDistance(
+  coords: [number, number][],
+  cum: number[],
+  at: number,
+): [number, number] {
+  if (coords.length === 0) return [0, 0];
+  let i = 0;
+  while (i < cum.length - 1 && cum[i + 1] < at) i++;
+  if (i >= coords.length - 1) return coords[coords.length - 1];
+  const seg = cum[i + 1] - cum[i];
+  const t = seg > 0 ? Math.max(0, Math.min(1, (at - cum[i]) / seg)) : 0;
+  return [
+    coords[i][0] + (coords[i + 1][0] - coords[i][0]) * t,
+    coords[i][1] + (coords[i + 1][1] - coords[i][1]) * t,
+  ];
+}
+
 /** 音声ガイダンスの文言（例: 「300m先、青江西を右方向、県道123号」。soon 指定で「まもなく、…」） */
 export function announceText(
   step: NavStep,
@@ -460,7 +478,10 @@ const CUE_TIERS: { d: number; label: string; soon?: boolean }[] = [
 /** 進行位置に応じていま読み上げるべき案内を返す（到着案内は含まない） */
 export function guidanceCue(step: NavStep, distToStep: number): GuidanceCue | null {
   if (distToStep <= 0) return null;
-  for (const t of CUE_TIERS) {
+  // 進入した段階のうち最も近い（d が最小）ものを選ぶ。
+  // 遠い順に走査すると 700m 以内では常に far に当たり、以降の段階が二度と発火しない。
+  for (let i = CUE_TIERS.length - 1; i >= 0; i--) {
+    const t = CUE_TIERS[i];
     if (distToStep <= t.d) {
       return {
         key: `${step.legIndex}-${step.stepIndex}-${t.label}`,
