@@ -78,23 +78,23 @@ export function roadLabel(ref?: string, name?: string): string {
 function turnPhrase(modifier?: string): string {
   switch (modifier) {
     case 'left':
-      return '左折';
+      return '左方向';
     case 'right':
-      return '右折';
+      return '右方向';
     case 'slight_left':
-      return '左寄りへ';
+      return '斜め左方向';
     case 'slight_right':
-      return '右寄りへ';
+      return '斜め右方向';
     case 'sharp_left':
-      return '急角度で左折';
+      return '大きく左方向';
     case 'sharp_right':
-      return '急角度で右折';
+      return '大きく右方向';
     case 'uturn':
-      return 'U ターン';
+      return 'Uターン';
     case 'straight':
       return '直進';
     default:
-      return '道なりに';
+      return '道なり';
   }
 }
 
@@ -328,14 +328,19 @@ export function splitRouteAt(
   };
 }
 
-/** 音声ガイダンスの文言（例: 「300m先、右折、国道246号」） */
-export function announceText(step: NavStep, distToStep: number): string {
-  const d =
-    distToStep >= 1000
+/** 音声ガイダンスの文言（例: 「300m先、右方向、国道246号」。soon 指定で「まもなく、右方向、国道246号」） */
+export function announceText(
+  step: NavStep,
+  distToStep: number,
+  soon = false,
+): string {
+  const d = soon
+    ? 'まもなく'
+    : distToStep >= 1000
       ? `${(distToStep / 1000).toFixed(1)}km`
       : `${Math.max(10, Math.round(distToStep / 10) * 10)}m`;
   const road = step.road && step.phrase.includes(step.road) ? '' : step.road;
-  return `${d}先、${step.phrase}${road ? `、${road}` : ''}`;
+  return `${d}${soon ? '' : '先'}、${step.phrase}${road ? `、${road}` : ''}`;
 }
 
 /** 進行位置の直後にある次のマニューバ（無ければ null） */
@@ -352,11 +357,12 @@ export interface GuidanceCue {
   text: string;
 }
 
-// 接近段階（遠い順）。各段階で 1 回だけ案内する。
-const CUE_TIERS: { d: number; label: string }[] = [
-  { d: 400, label: 'far' },
-  { d: 150, label: 'near' },
-  { d: 40, label: 'now' },
+// 接近段階（遠い順）。各段階で 1 回だけ案内する。soon は距離を言わず「まもなく」と読む。
+const CUE_TIERS: { d: number; label: string; soon?: boolean }[] = [
+  { d: 700, label: 'far' },
+  { d: 300, label: 'mid' },
+  { d: 100, label: 'near' },
+  { d: 20, label: 'crossing', soon: true }, // 交差点直前
 ];
 
 /** 進行位置に応じていま読み上げるべき案内を返す（到着案内は含まない） */
@@ -366,7 +372,7 @@ export function guidanceCue(step: NavStep, distToStep: number): GuidanceCue | nu
     if (distToStep <= t.d) {
       return {
         key: `${step.legIndex}-${step.stepIndex}-${t.label}`,
-        text: announceText(step, distToStep),
+        text: announceText(step, distToStep, t.soon),
       };
     }
   }
