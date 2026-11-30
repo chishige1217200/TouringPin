@@ -90,7 +90,7 @@ function turnPhrase(modifier?: string): string {
     case 'sharp_right':
       return '大きく右方向';
     case 'uturn':
-      return 'Uターン';
+      return 'U ターン';
     case 'straight':
       return '直進';
     default:
