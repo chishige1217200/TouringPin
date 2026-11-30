@@ -16,6 +16,8 @@ export interface NavStep {
   phrase: string;
   /** 道路名（無ければ空） */
   road: string;
+  /** 交差点名（OSM に無ければ空） */
+  junction: string;
 }
 
 /** 経由地 1 地点分の区間 */
@@ -134,6 +136,75 @@ function maneuverPhrase(type: string, modifier?: string, road?: string): string 
   }
 }
 
+const OVERPASS_URL = 'https://overpass-api.de/api/interpreter';
+/** 交差点名ノードを探す半径（m） */
+const JUNCTION_RADIUS = 25;
+
+interface OverpassElement {
+  lat?: number;
+  lon?: number;
+  center?: { lat: number; lon: number };
+  tags?: Record<string, string>;
+}
+
+/** 交差点らしさの優先度（小さいほど良い）。-1 は対象外 */
+function junctionPriority(tags: Record<string, string>): number {
+  if (tags.junction === 'intersection' || tags.highway === 'motorway_junction') return 0;
+  if (tags.highway === 'traffic_signals' || tags.highway === 'crossing') return 1;
+  // 日本のバス停は交差点名と同名のことが多い
+  if (tags.highway === 'bus_stop') return 2;
+  return -1;
+}
+
+/** 曲がり地点周辺の交差点名を Overpass で一括検索し、step.junction に書き込む */
+async function attachJunctionNames(steps: NavStep[]): Promise<void> {
+  if (!steps.length) return;
+  const CHUNK = 40;
+  for (let i = 0; i < steps.length; i += CHUNK) {
+    const part = steps.slice(i, i + CHUNK);
+    const q =
+      '[out:json][timeout:25];(' +
+      part.map((s) => `nwr["name"](around:${JUNCTION_RADIUS},${s.lat},${s.lng});`).join('') +
+      ')out tags center;';
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 10000);
+      const res = await fetch(OVERPASS_URL, {
+        method: 'POST',
+        body: new URLSearchParams({ data: q }),
+        signal: ctrl.signal,
+      });
+      clearTimeout(timer);
+      if (!res.ok) continue;
+      const json = (await res.json()) as { elements?: OverpassElement[] };
+      const elements = json.elements ?? [];
+      for (const s of part) {
+        let bestName = '';
+        let bestRank = Number.POSITIVE_INFINITY;
+        let bestDist = Number.POSITIVE_INFINITY;
+        for (const el of elements) {
+          const name = el.tags?.name;
+          const lat = el.lat ?? el.center?.lat;
+          const lon = el.lon ?? el.center?.lon;
+          if (!name || lat === undefined || lon === undefined) continue;
+          const rank = junctionPriority(el.tags!);
+          if (rank < 0) continue;
+          const dist = haversine(s.lng, s.lat, lon, lat);
+          if (dist > JUNCTION_RADIUS) continue;
+          if (rank < bestRank || (rank === bestRank && dist < bestDist)) {
+            bestName = name;
+            bestRank = rank;
+            bestDist = dist;
+          }
+        }
+        s.junction = bestName;
+      }
+    } catch {
+      // Overpass 失敗時は交差点名なしで案内を続ける
+    }
+  }
+}
+
 interface OsrmStep {
   distance: number;
   duration: number;
@@ -169,6 +240,19 @@ export async function fetchNavRoute(
     const coords: [number, number][] = [];
     const steps: NavStep[] = [];
     const navLegs: NavLeg[] = [];
+    // 交差点名を検索する対象（曲がる地点のみ）
+    const junctionTargets: NavStep[] = [];
+    const JUNCTION_TYPES = new Set([
+      'turn',
+      'new name',
+      'continue',
+      'merge',
+      'on ramp',
+      'off ramp',
+      'fork',
+      'end of road',
+      'roundabout turn',
+    ]);
     let run = 0; // 累積距離
 
     legs.forEach((leg, legIndex) => {
@@ -192,7 +276,10 @@ export async function fetchNavRoute(
           durationS: st.duration,
           phrase: maneuverPhrase(st.maneuver.type, st.maneuver.modifier, road),
           road,
+          junction: '',
         });
+        // 交差点名は曲がる地点だけ調べる（出発地・到着地は不要）
+        if (JUNCTION_TYPES.has(st.maneuver.type)) junctionTargets.push(steps[steps.length - 1]);
         run += st.distance;
       });
       navLegs.push({
@@ -201,6 +288,8 @@ export async function fetchNavRoute(
         durationS: leg.duration,
       });
     });
+
+    await attachJunctionNames(junctionTargets);
 
     return {
       coords,
@@ -227,6 +316,7 @@ export async function fetchNavRoute(
         durationS: 0,
         phrase: '道なりに進みます',
         road: '',
+        junction: '',
       },
       {
         legIndex: coords.length - 2,
@@ -238,6 +328,7 @@ export async function fetchNavRoute(
         durationS: 0,
         phrase: '目的地に到着です',
         road: '',
+        junction: '',
       },
     ];
     return {
@@ -328,7 +419,7 @@ export function splitRouteAt(
   };
 }
 
-/** 音声ガイダンスの文言（例: 「300m先、右方向、国道246号」。soon 指定で「まもなく、右方向、国道246号」） */
+/** 音声ガイダンスの文言（例: 「300m先、青江西を右方向、県道123号」。soon 指定で「まもなく、…」） */
 export function announceText(
   step: NavStep,
   distToStep: number,
@@ -340,7 +431,8 @@ export function announceText(
       ? `${(distToStep / 1000).toFixed(1)}km`
       : `${Math.max(10, Math.round(distToStep / 10) * 10)}m`;
   const road = step.road && step.phrase.includes(step.road) ? '' : step.road;
-  return `${d}${soon ? '' : '先'}、${step.phrase}${road ? `、${road}` : ''}`;
+  const j = step.junction ? `${step.junction}を` : '';
+  return `${d}${soon ? '' : '先'}、${j}${step.phrase}${road ? `、${road}` : ''}`;
 }
 
 /** 進行位置の直後にある次のマニューバ（無ければ null） */
