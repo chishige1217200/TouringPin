@@ -12,7 +12,7 @@ import {
   splitRouteAt,
   type NavRoute,
 } from './navigation';
-import NavigationPanel, { type NavPanelData } from './NavigationPanel';
+import NavigationPanel, { NavSummaryStrip, type NavPanelData } from './NavigationPanel';
 import { speak, stopSpeaking } from './voice';
 import { deleteRoute, listRoutes, saveRoute } from './db';
 import { exportGPX, exportKML } from './export';
@@ -799,6 +799,9 @@ export default function App() {
               </span>
             )}
           </div>
+
+          {/* パネルを畳んでいてもナビ内容を把握できる帯（モバイルでのみ表示） */}
+          {navPanelData && <NavSummaryStrip data={navPanelData} onOpen={() => setPanelOpen(true)} />}
         </header>
 
         {navPanelData && (

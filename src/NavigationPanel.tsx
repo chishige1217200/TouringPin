@@ -36,6 +36,35 @@ function fmtEta(s: number): string {
   return min >= 60 ? `${Math.floor(min / 60)}時間${min % 60}分` : `${min}分`;
 }
 
+/**
+ * ルート編集パネルを閉じたときでもナビ内容を確認できる帯（モバイルでのみ表示）。
+ * タップするとフルのパネルを開く。
+ */
+export function NavSummaryStrip({ data, onOpen }: { data: NavPanelData; onOpen: () => void }) {
+  const { route, progressAt, nextStep, arrived } = data;
+  const remainingM = progressAt === null ? route.distanceM : Math.max(0, route.distanceM - progressAt);
+  const offRoute = data.offsetM !== null && data.offsetM > 60 && !arrived;
+
+  return (
+    <button
+      type="button"
+      className="nav-strip"
+      onClick={onOpen}
+      title="ナビの詳細を表示"
+    >
+      <span className={arrived ? 'nav-live arrived' : 'nav-live'}>
+        <span className="nav-dot" aria-hidden="true" />
+        {arrived ? '到着' : 'ナビ中'}
+      </span>
+      <span className="nav-strip-main">
+        {arrived ? '🏁 目的地に到着しました' : nextStep ? nextStep.text : 'ルートを進んでいます…'}
+      </span>
+      {offRoute && <span className="nav-strip-warn">逸脱 {fmtDist(data.offsetM ?? 0)}</span>}
+      <span className="nav-strip-remain">残り {fmtDist(remainingM)}</span>
+    </button>
+  );
+}
+
 export default function NavigationPanel({
   data,
   onStop,

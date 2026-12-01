@@ -563,6 +563,11 @@ button.icon-btn {
   padding: 7px 8px;
 }
 
+/* パネルを畳んだときのナビ要約帯（デスクトップではナビパネルが常時表示なので非表示） */
+.nav-strip {
+  display: none;
+}
+
 /* モバイル用パネル開閉ハンドル（デスクトップでは非表示） */
 .panel-handle {
   display: none;
@@ -603,9 +608,47 @@ button.icon-btn {
     max-height: 82%;
   }
 
-  /* パネルを閉じたときはヘッダー（タイトル + サマリー + ハンドル）だけの帯に畳む */
+  /* パネルを閉じたときはヘッダー（タイトル + サマリー + ナビ要約 + ハンドル）だけの帯に畳む */
   .app:not(.panel-open) .sidebar > :not(.side-head) {
     display: none;
+  }
+
+  /* 畳んだ状態でもナビの内容（次の案内・残り距離）を確認できるようにする */
+  .app:not(.panel-open) .nav-strip {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    margin-top: 6px;
+    padding: 8px 10px;
+    text-align: left;
+    justify-content: flex-start;
+    background: #eff6ff;
+    border: 1px solid #bfdbfe;
+    border-radius: 8px;
+    font-size: 12px;
+  }
+
+  .nav-strip-main {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-weight: 700;
+    color: #111827;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .nav-strip-warn {
+    flex-shrink: 0;
+    color: #b91c1c;
+    font-weight: 600;
+  }
+
+  .nav-strip-remain {
+    flex-shrink: 0;
+    color: #374151;
+    font-weight: 600;
   }
 
   .side-head {
