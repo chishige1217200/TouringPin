@@ -335,6 +335,12 @@ export default function App() {
     );
   }, [handleNavFix]);
 
+  // ナビ案内開始時は地図の自動追従をデフォルト ON にする
+  const enableNavFollow = useCallback(() => {
+    setFollowing(true);
+    mapHandle.current?.setFollow(true);
+  }, []);
+
   const stopSim = useCallback(() => {
     if (simTimerRef.current !== null) {
       window.clearInterval(simTimerRef.current);
@@ -385,12 +391,13 @@ export default function App() {
       };
       simTimerRef.current = window.setInterval(tick, 1000);
       tick();
+      enableNavFollow();
       mapHandle.current?.flyTo(points[0][0], points[0][1], 12);
       if (voiceOnRef.current) speak('シミュレーションを開始します');
     } finally {
       setNavStarting(false);
     }
-  }, [waypoints, simSpeedKmh, profile, handleNavFix]);
+  }, [waypoints, simSpeedKmh, profile, handleNavFix, enableNavFollow]);
 
   // ルート編集時の経由地順で、現在位置からナビを開始する
   const startNav = useCallback(async () => {
@@ -441,12 +448,13 @@ export default function App() {
       setNavProgressAt(null);
       setNavOffsetM(null);
       startNavWatch();
+      enableNavFollow();
       mapHandle.current?.flyTo(points[0][0], points[0][1], 14);
       if (voiceOnRef.current) speak('ナビゲーションを開始します');
     } finally {
       setNavStarting(false);
     }
-  }, [waypoints, startNavWatch, stopSim, profile]);
+  }, [waypoints, startNavWatch, stopSim, profile, enableNavFollow]);
 
   // 逸脱時: 現在位置から残りの経由地へルートを組み直す
   const rerouteNav = useCallback(async () => {
