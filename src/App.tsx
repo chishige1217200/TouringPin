@@ -19,6 +19,7 @@ import {
 } from './navigation';
 import NavigationPanel, { NavSummaryStrip, type NavPanelData } from './NavigationPanel';
 import { speak, stopSpeaking } from './voice';
+import { useScreenWakeLock } from './wakeLock';
 import { deleteRoute, listRoutes, saveRoute } from './db';
 import { exportGPX, exportKML } from './export';
 import { optimizeWaypointOrder } from './optimize';
@@ -67,6 +68,7 @@ import {
 const CATEGORIES = Object.keys(CATEGORY_LABEL) as Category[];
 const PROFILES = Object.keys(PROFILE_LABEL) as TravelProfile[];
 const PROFILE_STORAGE_KEY = 'touringpin.profile';
+const KEEP_AWAKE_STORAGE_KEY = 'touringpin.keepAwake';
 
 export default function App() {
   const [routeId, setRouteId] = useState<string>(() => newId());
@@ -113,6 +115,10 @@ export default function App() {
   // シミュレーション: 位置情報の代わりに仮想位置をルート上を走らせる
   const [simActive, setSimActive] = useState(false);
   const [simSpeedKmh, setSimSpeedKmh] = useState(60);
+  // 案内中に Screen Wake Lock API で画面スリープを抑止する（ユーザーが切替可能）
+  const [keepAwake, setKeepAwake] = useState(
+    () => localStorage.getItem(KEEP_AWAKE_STORAGE_KEY) !== 'off',
+  );
   const mapHandle = useRef<MapViewHandle>(null);
   const abortRef = useRef<AbortController | null>(null);
   const watchIdRef = useRef<number | null>(null);
@@ -133,6 +139,13 @@ export default function App() {
     navRouteRef.current = navRoute;
     voiceOnRef.current = voiceOn;
   }, [navRoute, voiceOn]);
+
+  // 案内中（実ナビ・シミュレーション共通、到着後は除く）だけ画面スリープを抑止する
+  const wakeLockStatus = useScreenWakeLock(keepAwake && !!navRoute && !navArrived);
+
+  useEffect(() => {
+    localStorage.setItem(KEEP_AWAKE_STORAGE_KEY, keepAwake ? 'on' : 'off');
+  }, [keepAwake]);
 
   useEffect(() => {
     listRoutes().then(setSaved);
@@ -499,6 +512,10 @@ export default function App() {
     });
   }, []);
 
+  const toggleKeepAwake = useCallback(() => {
+    setKeepAwake((k) => !k);
+  }, []);
+
   // ナビ終了・アンマウント時に位置計測と音声を止める
   useEffect(() => {
     return () => {
@@ -538,6 +555,8 @@ export default function App() {
           voiceOn,
           geoError: navError,
           speedKmh: navSpeedKmh,
+          keepAwake,
+          wakeLockStatus,
         };
       })()
     : null;
@@ -846,6 +865,7 @@ export default function App() {
             onToggleVoice={toggleVoice}
             onReroute={() => void rerouteNav()}
             onToggleFollow={toggleNavFollow}
+            onToggleKeepAwake={toggleKeepAwake}
             following={following}
           />
         )}

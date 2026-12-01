@@ -583,6 +583,16 @@ button.icon-btn {
   gap: 6px;
 }
 
+/* 画面スリープ抑止が有効であることの表示 */
+.nav-wake {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: #1d4ed8;
+  font-size: 12px;
+  margin: 0;
+}
+
 .nav-actions button {
   flex: 1 1 auto;
   font-size: 12px;
@@ -668,6 +678,12 @@ button.icon-btn {
   .nav-strip-warn {
     flex-shrink: 0;
     color: #b91c1c;
+    font-weight: 600;
+  }
+
+  .nav-strip-wake {
+    flex-shrink: 0;
+    color: #1d4ed8;
     font-weight: 600;
   }
 

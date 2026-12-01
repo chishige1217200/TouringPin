@@ -1,4 +1,5 @@
 import { remainingDurationS, type NavRoute } from './navigation';
+import type { WakeLockStatus } from './wakeLock';
 
 export interface NavPanelData {
   route: NavRoute;
@@ -15,6 +16,10 @@ export interface NavPanelData {
   voiceOn: boolean;
   geoError: string | null;
   speedKmh: number | null;
+  /** 画面スリープ抑止を希望しているか */
+  keepAwake: boolean;
+  /** 画面スリープ抑止の実際の状態 */
+  wakeLockStatus: WakeLockStatus;
 }
 
 interface Props {
@@ -23,6 +28,7 @@ interface Props {
   onToggleVoice: () => void;
   onReroute: () => void;
   onToggleFollow: () => void;
+  onToggleKeepAwake: () => void;
   following: boolean;
 }
 
@@ -36,6 +42,18 @@ function fmtEta(s: number): string {
   return min >= 60 ? `${Math.floor(min / 60)}時間${min % 60}分` : `${min}分`;
 }
 
+/** 画面スリープ抑止の状態ラベル（null は表示不要） */
+function wakeLockLabel(status: WakeLockStatus, keepAwake: boolean): { text: string; warn: boolean } | null {
+  if (status === 'unsupported') {
+    return keepAwake
+      ? { text: 'このブラウザは画面スリープ抑止に非対応', warn: true }
+      : null;
+  }
+  if (status === 'held') return { text: '画面スリープ抑止中', warn: false };
+  if (status === 'lost') return { text: '画面スリープ抑止が解除されました', warn: true };
+  return null;
+}
+
 /**
  * ルート編集パネルを閉じたときでもナビ内容を確認できる帯（モバイルでのみ表示）。
  * タップするとフルのパネルを開く。
@@ -44,6 +62,7 @@ export function NavSummaryStrip({ data, onOpen }: { data: NavPanelData; onOpen: 
   const { route, progressAt, nextStep, arrived } = data;
   const remainingM = progressAt === null ? route.distanceM : Math.max(0, route.distanceM - progressAt);
   const offRoute = data.offsetM !== null && data.offsetM > 60 && !arrived;
+  const wake = data.wakeLockStatus === 'held';
 
   return (
     <button
@@ -59,6 +78,7 @@ export function NavSummaryStrip({ data, onOpen }: { data: NavPanelData; onOpen: 
       <span className="nav-strip-main">
         {arrived ? '🏁 目的地に到着しました' : nextStep ? nextStep.text : 'ルートを進んでいます…'}
       </span>
+      {wake && <span className="nav-strip-wake" title="画面スリープを抑止しています">☀ 画面 ON</span>}
       {offRoute && <span className="nav-strip-warn">逸脱 {fmtDist(data.offsetM ?? 0)}</span>}
       <span className="nav-strip-remain">残り {fmtDist(remainingM)}</span>
     </button>
@@ -71,6 +91,7 @@ export default function NavigationPanel({
   onToggleVoice,
   onReroute,
   onToggleFollow,
+  onToggleKeepAwake,
   following,
 }: Props) {
   const { route, progressAt, position, nextStep, nextLeg, arrived, voiceOn, geoError } = data;
@@ -82,6 +103,7 @@ export default function NavigationPanel({
   const remainingS =
     progressAt === null ? route.durationS : remainingDurationS(route, progressAt);
   const offRoute = data.offsetM !== null && data.offsetM > 60 && !arrived;
+  const wake = wakeLockLabel(data.wakeLockStatus, data.keepAwake);
 
   return (
     <div className="nav-panel">
@@ -148,6 +170,13 @@ export default function NavigationPanel({
         </span>
       </div>
 
+      {wake && (
+        <div className={wake.warn ? 'warn' : 'nav-wake'}>
+          {wake.warn ? '⚠ ' : '☀ '}
+          {wake.text}
+        </div>
+      )}
+
       <div className="nav-actions">
         <button
           className={voiceOn ? 'primary' : undefined}
@@ -162,6 +191,18 @@ export default function NavigationPanel({
           title="地図を現在位置に追従させる"
         >
           {following ? '🎯 追従 ON' : '🎯 追従 OFF'}
+        </button>
+        <button
+          className={data.keepAwake ? 'primary' : undefined}
+          onClick={onToggleKeepAwake}
+          disabled={data.wakeLockStatus === 'unsupported'}
+          title={
+            data.wakeLockStatus === 'unsupported'
+              ? 'このブラウザは Screen Wake Lock API に対応していません'
+              : '案内中に画面のスリープを抑止する'
+          }
+        >
+          {data.keepAwake ? '☀ スリープ抑止 ON' : '🌙 スリープ抑止 OFF'}
         </button>
         {offRoute && (
           <button onClick={onReroute} title="現在位置からルートを組み直す">
