@@ -89,6 +89,42 @@ select {
 .row {
   display: flex;
   gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.sim-speed {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: #374151;
+}
+
+.profile-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: #374151;
+}
+
+/* 経由地の滞在時間（分）入力 */
+.waypoint-list .dwell {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  font-size: 11px;
+  color: #6b7280;
+}
+
+.waypoint-list .dwell input {
+  width: 42px;
+  padding: 3px 4px;
+  font-size: 12px;
+  text-align: right;
 }
 
 button {
@@ -414,6 +450,160 @@ button.icon-btn {
   box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.3), 0 1px 6px rgba(0, 0, 0, 0.4);
 }
 
+/* ナビ中の進行方向矢印（内側要素を回転させる） */
+.nav-arrow {
+  width: 26px;
+  height: 26px;
+}
+
+.nav-arrow-inner {
+  width: 0;
+  height: 0;
+  border-left: 9px solid transparent;
+  border-right: 9px solid transparent;
+  border-bottom: 20px solid #1d4ed8;
+  filter: drop-shadow(0 0 2px rgba(255, 255, 255, 0.9));
+  transform-origin: 50% 62%;
+}
+
+/* ---------- ナビゲーションパネル ---------- */
+.nav-panel {
+  margin: 12px 0 4px;
+  padding: 10px 12px;
+  border: 1px solid #bfdbfe;
+  border-radius: 10px;
+  background: #eff6ff;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.nav-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.nav-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: #1d4ed8;
+}
+
+.nav-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #16a34a;
+  animation: nav-pulse 1.6s ease-in-out infinite;
+}
+
+/* 到着後は点滅を止める */
+.nav-live.arrived {
+  color: #15803d;
+}
+
+.nav-live.arrived .nav-dot {
+  animation: none;
+}
+
+@keyframes nav-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.nav-remain {
+  color: #374151;
+  font-weight: 600;
+}
+
+.nav-progress {
+  height: 6px;
+  border-radius: 3px;
+  background: #dbeafe;
+  overflow: hidden;
+}
+
+.nav-progress-fill {
+  height: 100%;
+  background: #2563eb;
+  transition: width 0.5s ease;
+}
+
+.nav-next {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #fff;
+  border: 1px solid #dbeafe;
+}
+
+.nav-next.arrived {
+  border-color: #bbf7d0;
+  background: #f0fdf4;
+}
+
+.nav-next-main {
+  font-size: 15px;
+  font-weight: 700;
+  color: #111827;
+}
+
+.nav-next.arrived .nav-next-main {
+  color: #15803d;
+}
+
+.nav-next-sub {
+  font-size: 12px;
+  color: #6b7280;
+}
+
+.nav-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: #6b7280;
+}
+
+.nav-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* 画面スリープ抑止が有効であることの表示 */
+.nav-wake {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: #1d4ed8;
+  font-size: 12px;
+  margin: 0;
+}
+
+.nav-actions button {
+  flex: 1 1 auto;
+  font-size: 12px;
+  padding: 7px 8px;
+}
+
+/* パネルを畳んだときのナビ要約帯（デスクトップではナビパネルが常時表示なので非表示） */
+.nav-strip {
+  display: none;
+}
+
 /* モバイル用パネル開閉ハンドル（デスクトップでは非表示） */
 .panel-handle {
   display: none;
@@ -454,9 +644,53 @@ button.icon-btn {
     max-height: 82%;
   }
 
-  /* パネルを閉じたときはヘッダー（タイトル + サマリー + ハンドル）だけの帯に畳む */
+  /* パネルを閉じたときはヘッダー（タイトル + サマリー + ナビ要約 + ハンドル）だけの帯に畳む */
   .app:not(.panel-open) .sidebar > :not(.side-head) {
     display: none;
+  }
+
+  /* 畳んだ状態でもナビの内容（次の案内・残り距離）を確認できるようにする */
+  .app:not(.panel-open) .nav-strip {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    margin-top: 6px;
+    padding: 8px 10px;
+    text-align: left;
+    justify-content: flex-start;
+    background: #eff6ff;
+    border: 1px solid #bfdbfe;
+    border-radius: 8px;
+    font-size: 12px;
+  }
+
+  .nav-strip-main {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-weight: 700;
+    color: #111827;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .nav-strip-warn {
+    flex-shrink: 0;
+    color: #b91c1c;
+    font-weight: 600;
+  }
+
+  .nav-strip-wake {
+    flex-shrink: 0;
+    color: #1d4ed8;
+    font-weight: 600;
+  }
+
+  .nav-strip-remain {
+    flex-shrink: 0;
+    color: #374151;
+    font-weight: 600;
   }
 
   .side-head {

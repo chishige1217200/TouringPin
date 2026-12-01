@@ -220,6 +220,14 @@ export function IconInfo(p: IconProps) {
   );
 }
 
+export function IconNavigation(p: IconProps) {
+  return (
+    <Svg {...p}>
+      <path d="M3 11l18-8-8 18-2-8z" />
+    </Svg>
+  );
+}
+
 export function IconWifiOff(p: IconProps) {
   return (
     <Svg {...p}>

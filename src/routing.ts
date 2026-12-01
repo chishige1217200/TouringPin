@@ -1,4 +1,10 @@
-import type { Leg, LineString, Waypoint } from './types';
+import {
+  PROFILE_MAX_KMH,
+  type Leg,
+  type LineString,
+  type TravelProfile,
+  type Waypoint,
+} from './types';
 
 // Public OSRM demo server. Rate-limited — for heavy use, self-host OSRM with Docker.
 const OSRM_BASE = 'https://router.project-osrm.org/route/v1/driving';
@@ -65,6 +71,36 @@ export async function computeRoute(
     legs: pts.slice(0, -1).map(() => ({ distanceM: 0, durationS: 0 })),
     fallback: pts.length >= 2,
   };
+}
+
+/**
+ * OSRM の duration は「自動車・自由流（渋滞なし）」前提なので、原付や自動二輪では
+ * 実走より短く出る。車種別の平均速度上限（PROFILE_MAX_KMH）を超える速度で走る区間は、
+ * 距離から求めた所要時間に引き上げる（下げることはしない）。
+ */
+export function adjustDurationS(
+  distanceM: number,
+  durationS: number,
+  profile: TravelProfile,
+): number {
+  if (distanceM <= 0) return Math.max(0, durationS);
+  const maxMs = PROFILE_MAX_KMH[profile] / 3.6;
+  return Math.max(Math.max(0, durationS), distanceM / maxMs);
+}
+
+/** 経由地の滞在時間（dwellMin）合計を秒で返す */
+export function dwellSeconds(waypoints: Waypoint[]): number {
+  return waypoints.reduce((s, w) => s + Math.max(0, w.dwellMin ?? 0) * 60, 0);
+}
+
+/** 走行時間（車種で補正）+ 滞在時間。表示用の総所要時間 */
+export function totalDurationS(
+  legs: { distanceM: number; durationS: number }[],
+  waypoints: Waypoint[],
+  profile: TravelProfile,
+): number {
+  const ride = legs.reduce((s, l) => s + adjustDurationS(l.distanceM, l.durationS, profile), 0);
+  return ride + dwellSeconds(waypoints);
 }
 
 export function formatDistance(m: number): string {

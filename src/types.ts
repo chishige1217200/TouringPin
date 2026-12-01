@@ -25,7 +25,29 @@ export interface Waypoint {
   name: string;
   category: Category;
   memo?: string;
+  /** その地点で滞在する時間（分）。所要時間計算に加算される */
+  dwellMin?: number;
 }
+
+/**
+ * 移動手段。OSRM は「自動車・自由流（渋滞なし）」で所要時間を返すため、
+ * 車種ごとの平均速度上限を掛けないと実走より短く出る。
+ * 原付は法定速度 30 km/h、高速道路本線は通行不可。
+ */
+export type TravelProfile = 'moped' | 'motorcycle' | 'car';
+
+export const PROFILE_LABEL: Record<TravelProfile, string> = {
+  moped: '原付',
+  motorcycle: '自動二輪',
+  car: '自動車',
+};
+
+/** 平均速度の上限（km/h）。これを超える平均速度で走る区間は長さで引き上げる */
+export const PROFILE_MAX_KMH: Record<TravelProfile, number> = {
+  moped: 30,
+  motorcycle: 60,
+  car: 100,
+};
 
 export interface LineString {
   type: 'LineString';

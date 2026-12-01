@@ -13,6 +13,18 @@ const STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
 export interface MapViewHandle {
   flyTo: (lng: number, lat: number, zoom?: number) => void;
   getBounds: () => { west: number; south: number; east: number; north: number };
+  /** 現在位置に地図を追従させる / 止める */
+  setFollow: (on: boolean) => void;
+}
+
+/** ナビゲーション中の地図オーバーレイ */
+export interface NavOverlay {
+  /** 走行済みの区間 */
+  traveled: [number, number][];
+  /** 未走行の区間 */
+  remaining: [number, number][];
+  /** 進行方向（度数、0=北）。不明なら null */
+  heading: number | null;
 }
 
 export interface UserLocation {
@@ -25,6 +37,7 @@ export interface MapViewProps {
   waypoints: Waypoint[];
   geometry: [number, number][] | null;
   userLocation?: UserLocation | null;
+  navOverlay?: NavOverlay | null;
   onMapClick: (lng: number, lat: number) => void;
   onMarkerClick: (id: string) => void;
   onMarkerDragEnd: (id: string, lng: number, lat: number) => void;
@@ -43,7 +56,7 @@ function circlePolygon(lng: number, lat: number, radiusM: number, steps = 64): [
   return points;
 }
 
-export default function MapView({ waypoints, geometry, userLocation, onMapClick, onMarkerClick, onMarkerDragEnd, handle }: MapViewProps) {
+export default function MapView({ waypoints, geometry, userLocation, navOverlay, onMapClick, onMarkerClick, onMarkerDragEnd, handle }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const map = () => mapRef.current;
@@ -59,9 +72,19 @@ export default function MapView({ waypoints, geometry, userLocation, onMapClick,
       if (!b) return { west: -180, south: -90, east: 180, north: 90 };
       return { west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() };
     },
+    setFollow: (on) => {
+      followRef.current = on;
+      const m = map();
+      if (on && m && userLocRef.current) {
+        const { lng, lat } = userLocRef.current;
+        m.easeTo({ center: [lng, lat], zoom: Math.max(m.getZoom(), 16), duration: 800 });
+      }
+    },
   }));
   const markersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
   const userMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const arrowRef = useRef<maplibregl.Marker | null>(null);
+  const followRef = useRef(false);
   const userLocRef = useRef<UserLocation | null | undefined>(userLocation);
   userLocRef.current = userLocation;
 
@@ -148,6 +171,33 @@ export default function MapView({ waypoints, geometry, userLocation, onMapClick,
         source: 'user-accuracy',
         paint: { 'fill-color': '#2563eb', 'fill-opacity': 0.12 },
       });
+      // ナビゲーション用: 未走行区間（点線）と走行済み区間（グレー）
+      map.addSource('nav-remaining', {
+        type: 'geojson',
+        data: { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: [] } },
+      });
+      map.addLayer({
+        id: 'nav-remaining-line',
+        type: 'line',
+        source: 'nav-remaining',
+        paint: {
+          'line-color': '#059669',
+          'line-width': 5,
+          'line-dasharray': [2, 1.6],
+        },
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+      });
+      map.addSource('nav-traveled', {
+        type: 'geojson',
+        data: { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: [] } },
+      });
+      map.addLayer({
+        id: 'nav-traveled-line',
+        type: 'line',
+        source: 'nav-traveled',
+        paint: { 'line-color': '#94a3b8', 'line-width': 3, 'line-opacity': 0.7 },
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+      });
       // スタイル読込前に現在位置の計測が始まっていた場合はここで反映
       applyUserLocation(map, userLocRef.current);
     });
@@ -158,6 +208,7 @@ export default function MapView({ waypoints, geometry, userLocation, onMapClick,
       mapRef.current = null;
       markersRef.current.clear();
       userMarkerRef.current = null;
+      arrowRef.current = null;
     };
   }, []);
 
@@ -231,7 +282,54 @@ export default function MapView({ waypoints, geometry, userLocation, onMapClick,
     const map = mapRef.current;
     if (!map) return;
     applyUserLocation(map, userLocation);
+    // 追従モード: 現在位置の更新に合わせて地図を動かす
+    if (followRef.current && userLocation) {
+      map.easeTo({ center: [userLocation.lng, userLocation.lat], zoom: Math.max(map.getZoom(), 16), duration: 800 });
+    }
   }, [userLocation]);
+
+  // Sync ナビオーバーレイ（未走行 / 走行済み / 進行方向矢印）
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const setLine = (id: string, coords: [number, number][]) => {
+      const src = map.getSource(id) as maplibregl.GeoJSONSource | undefined;
+      src?.setData({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: coords } });
+    };
+    if (!navOverlay) {
+      setLine('nav-remaining', []);
+      setLine('nav-traveled', []);
+      if (arrowRef.current) {
+        arrowRef.current.remove();
+        arrowRef.current = null;
+      }
+      return;
+    }
+    setLine('nav-remaining', navOverlay.remaining);
+    setLine('nav-traveled', navOverlay.traveled);
+
+    const loc = userLocRef.current;
+    if (loc && navOverlay.heading !== null) {
+      if (!arrowRef.current) {
+        const el = document.createElement('div');
+        el.className = 'nav-arrow';
+        const inner = document.createElement('div');
+        inner.className = 'nav-arrow-inner';
+        el.appendChild(inner);
+        arrowRef.current = new maplibregl.Marker({ element: el, anchor: 'center' })
+          .setLngLat([loc.lng, loc.lat])
+          .addTo(map);
+      } else {
+        arrowRef.current.setLngLat([loc.lng, loc.lat]);
+      }
+      // マーカー要素自体の transform は maplibre が位置制御に使うため、内側を回す
+      const inner = arrowRef.current.getElement().firstElementChild as HTMLElement | null;
+      if (inner) inner.style.transform = `rotate(${navOverlay.heading}deg)`;
+    } else if (arrowRef.current) {
+      arrowRef.current.remove();
+      arrowRef.current = null;
+    }
+  }, [navOverlay, userLocation]);
 
   return <div ref={containerRef} className="map-container" />;
 }
