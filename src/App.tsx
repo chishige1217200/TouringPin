@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import MapView, { type MapViewHandle, type NavOverlay, type UserLocation } from './MapView';
-import { computeRoute, formatDistance, formatDuration } from './routing';
+import {
+  computeRoute,
+  formatDistance,
+  formatDuration,
+  totalDurationS,
+} from './routing';
 import {
   announceText,
   fetchNavRoute,
@@ -52,12 +57,16 @@ import {
 import {
   CATEGORY_LABEL,
   newId,
+  PROFILE_LABEL,
   type Category,
   type TouringRoute,
+  type TravelProfile,
   type Waypoint,
 } from './types';
 
 const CATEGORIES = Object.keys(CATEGORY_LABEL) as Category[];
+const PROFILES = Object.keys(PROFILE_LABEL) as TravelProfile[];
+const PROFILE_STORAGE_KEY = 'touringpin.profile';
 
 export default function App() {
   const [routeId, setRouteId] = useState<string>(() => newId());
@@ -84,6 +93,10 @@ export default function App() {
   const [shareUrl, setShareUrl] = useState<string | null>(null);
   const [shareMsg, setShareMsg] = useState<string | null>(null);
   const [shared, setShared] = useState(false); // 共有リンクから読み込んだルート
+  // 移動手段（所要時間計算に使う。OSRM は自動車・渋滞なしで返すため補正する）
+  const [profile, setProfile] = useState<TravelProfile>(
+    () => (localStorage.getItem(PROFILE_STORAGE_KEY) as TravelProfile) ?? 'moped',
+  );
   // モバイル（上下分割レイアウト）でサイドバーパネルを開くかどうか
   const [panelOpen, setPanelOpen] = useState(false);
   // --- ナビゲーション ---
@@ -124,6 +137,10 @@ export default function App() {
   useEffect(() => {
     listRoutes().then(setSaved);
   }, []);
+
+  useEffect(() => {
+    localStorage.setItem(PROFILE_STORAGE_KEY, profile);
+  }, [profile]);
 
   // 共有リンクの生成とクリップボードコピー
   const shareRoute = useCallback(async () => {
@@ -342,7 +359,12 @@ export default function App() {
       }
       const points = waypoints.map((w) => [w.lng, w.lat] as [number, number]);
       const names = waypoints.map((w) => w.name);
-      const route = await fetchNavRoute(points, names);
+      const route = await fetchNavRoute(
+        points,
+        names,
+        waypoints.map((w) => (w.dwellMin ?? 0) * 60),
+        profile,
+      );
       navPointsRef.current = points;
       spokenCuesRef.current.clear();
       lastPosRef.current = null;
@@ -368,7 +390,7 @@ export default function App() {
     } finally {
       setNavStarting(false);
     }
-  }, [waypoints, simSpeedKmh, handleNavFix]);
+  }, [waypoints, simSpeedKmh, profile, handleNavFix]);
 
   // ルート編集時の経由地順で、現在位置からナビを開始する
   const startNav = useCallback(async () => {
@@ -405,8 +427,12 @@ export default function App() {
       const names = origin
         ? ['現在地', ...waypoints.map((w) => w.name)]
         : waypoints.map((w) => w.name);
+      // points[0] は現在地（滞在なし）なので、滞在時間は経由地分だけ後ろにずらす
+      const dwellSecs = origin
+        ? [0, ...waypoints.map((w) => (w.dwellMin ?? 0) * 60)]
+        : waypoints.map((w) => (w.dwellMin ?? 0) * 60);
 
-      const route = await fetchNavRoute(points, names);
+      const route = await fetchNavRoute(points, names, dwellSecs, profile);
       navPointsRef.current = points;
       spokenCuesRef.current.clear();
       lastPosRef.current = null;
@@ -420,7 +446,7 @@ export default function App() {
     } finally {
       setNavStarting(false);
     }
-  }, [waypoints, startNavWatch, stopSim]);
+  }, [waypoints, startNavWatch, stopSim, profile]);
 
   // 逸脱時: 現在位置から残りの経由地へルートを組み直す
   const rerouteNav = useCallback(async () => {
@@ -436,6 +462,8 @@ export default function App() {
     const route2 = await fetchNavRoute(
       [[pos.lng, pos.lat], ...targets.map((x) => x.pt as [number, number])],
       ['現在地', ...targets.map((x) => x.leg.name)],
+      [0, ...targets.map((x) => x.leg.dwellS)],
+      profile,
     );
     navPointsRef.current = [[pos.lng, pos.lat], ...targets.map((x) => x.pt as [number, number])];
     spokenCuesRef.current.clear();
@@ -444,7 +472,7 @@ export default function App() {
     setNavOffsetM(0);
     setNavArrived(false);
     if (voiceOnRef.current) speak('現在位置からルートを組み直しました');
-  }, [navProgressAt, userLoc]);
+  }, [navProgressAt, userLoc, profile]);
 
   const toggleNavFollow = useCallback(() => {
     setFollowing((f) => {
@@ -508,9 +536,8 @@ export default function App() {
 
   const totals = useMemo(() => {
     const d = legs.reduce((s, l) => s + l.distanceM, 0);
-    const t = legs.reduce((s, l) => s + l.durationS, 0);
-    return { distanceM: d, durationS: t };
-  }, [legs]);
+    return { distanceM: d, durationS: totalDurationS(legs, waypoints, profile) };
+  }, [legs, waypoints, profile]);
 
   const recompute = useCallback(async (wps: Waypoint[]) => {
     if (wps.length < 2) {
@@ -699,7 +726,7 @@ export default function App() {
       setLegs(r.legs);
       setFallback(r.fallback);
       const after = r.legs.reduce((s, l) => s + l.distanceM, 0);
-      const afterS = r.legs.reduce((s, l) => s + l.durationS, 0);
+      const afterS = totalDurationS(r.legs, next, profile);
       if (before > 0 && after < before - 1) {
         setOptimizeMsg(
           `${formatDistance(before)} → ${formatDistance(after)} ・ ${formatDuration(beforeS)} → ${formatDuration(afterS)}`
@@ -710,7 +737,7 @@ export default function App() {
     } finally {
       setOptimizing(false);
     }
-  }, [waypoints, totals.distanceM]);
+  }, [waypoints, totals.distanceM, totals.durationS, profile]);
 
   const save = useCallback(async () => {
     const now = Date.now();
@@ -936,6 +963,24 @@ export default function App() {
               </label>
             )}
           </div>
+          <label className="profile-select">
+            移動手段
+            <select
+              value={profile}
+              title="OSRM は自動車・渋滞なしの想定で所要時間を返します。車種を選ぶと平均速度上限で補正し、経由地の滞在時間加算も反映します"
+              onChange={(e) => setProfile(e.target.value as TravelProfile)}
+            >
+              {PROFILES.map((p) => (
+                <option key={p} value={p}>
+                  {PROFILE_LABEL[p]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p className="muted">
+            所要時間 = 走行時間（車種別の平均速度上限で補正）＋ 経由地の滞在時間。OSRM
+            は渋滞を考慮しないため、実際の所要時間はこれより長くなることがあります。
+          </p>
           {shareUrl && (
             <input
               className="share-url"
@@ -1096,6 +1141,21 @@ export default function App() {
                     </option>
                   ))}
                 </select>
+                <label className="dwell" title="この地点での滞在時間（分）。総所要時間に加算されます">
+                  <input
+                    type="number"
+                    min={0}
+                    max={720}
+                    step={5}
+                    inputMode="numeric"
+                    value={w.dwellMin ?? 0}
+                    onChange={(e) => {
+                      const v = Math.max(0, Math.min(720, Math.round(Number(e.target.value) || 0)));
+                      updateWaypoint(w.id, { dwellMin: v || undefined });
+                    }}
+                  />
+                  分
+                </label>
                 <button className="icon-btn" title="上へ" onClick={() => moveWaypoint(i, -1)}>
                   <IconChevronUp size={14} />
                 </button>

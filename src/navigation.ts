@@ -1,3 +1,6 @@
+import { adjustDurationS } from './routing';
+import type { TravelProfile } from './types';
+
 // 経路計算はルート編集と同じ OSRM デモサーバ。steps=true で曲がる情報を取る。
 const OSRM_BASE = 'https://router.project-osrm.org/route/v1/driving';
 
@@ -25,7 +28,12 @@ export interface NavLeg {
   name: string;
   /** この経由地に到達する時点の累積距離（m） */
   endAt: number;
+  /** 走行時間（車種別の平均速度上限で補正済み・秒） */
   durationS: number;
+  /** この地点での滞在時間（秒） */
+  dwellS: number;
+  /** 前区間の終点（累積距離 m）。区間ごとの按分用 */
+  startAt: number;
 }
 
 export interface NavRoute {
@@ -36,6 +44,7 @@ export interface NavRoute {
   steps: NavStep[];
   legs: NavLeg[];
   distanceM: number;
+  /** 走行時間（補正済み）+ 滞在時間の合計（秒） */
   durationS: number;
   /** OSRM に到達できず直線フォールバックした場合 true */
   fallback: boolean;
@@ -223,11 +232,16 @@ interface OsrmLeg {
 /**
  * 現在位置 → 経由地（順不同ではなく指定順）のルートを、曲がる情報付きで取得する。
  * OSRM 失敗時は直線ルート（depart / arrive のみ）にフォールバックする。
+ * @param dwellSecs points と同じ長さの滞在時間（秒）。points[0]（出発地）は通常 0
+ * @param profile 移動手段。OSRM の自由流想定を実車種に合わせて補正する
  */
 export async function fetchNavRoute(
   points: [number, number][],
   names: string[],
+  dwellSecs: number[],
+  profile: TravelProfile,
 ): Promise<NavRoute> {
+  const dwellAt = (i: number) => Math.max(0, dwellSecs[i] ?? 0);
   const pointStr = points.map(([lng, lat]) => `${lng},${lat}`).join(';');
   try {
     const res = await fetch(`${OSRM_BASE}/${pointStr}?overview=full&geometries=geojson&steps=true`);
@@ -256,6 +270,7 @@ export async function fetchNavRoute(
     let run = 0; // 累積距離
 
     legs.forEach((leg, legIndex) => {
+      const legStart = run; // この区間の始点（累積距離）
       leg.steps.forEach((st, stepIndex) => {
         const pts = st.geometry.coordinates;
         if (pts.length === 0) return;
@@ -285,7 +300,9 @@ export async function fetchNavRoute(
       navLegs.push({
         name: names[legIndex + 1] ?? `地点 ${legIndex + 1}`,
         endAt: run,
-        durationS: leg.duration,
+        durationS: adjustDurationS(leg.distance, leg.duration, profile),
+        dwellS: dwellAt(legIndex + 1),
+        startAt: legStart,
       });
     });
 
@@ -297,7 +314,8 @@ export async function fetchNavRoute(
       steps,
       legs: navLegs,
       distanceM: route.distance,
-      durationS: route.duration,
+      durationS:
+        navLegs.reduce((s, l) => s + l.durationS + l.dwellS, 0) + dwellAt(0),
       fallback: false,
     };
   } catch {
@@ -331,15 +349,22 @@ export async function fetchNavRoute(
         junction: '',
       },
     ];
+    // OSRM 不通なので直線距離を車種別平均速度で走った時間として推定
+    const navLegs: NavLeg[] = coords.slice(1).map((_, i) => ({
+      name: names[i + 1] ?? `地点 ${i + 1}`,
+      endAt: cum[i + 1],
+      startAt: cum[i],
+      durationS: adjustDurationS(cum[i + 1] - cum[i], 0, profile),
+      dwellS: dwellAt(i + 1),
+    }));
+    const rideS = navLegs.reduce((s, l) => s + l.durationS, 0);
     return {
       coords,
       cum,
       steps,
-      legs: coords
-        .slice(1)
-        .map((_, i) => ({ name: names[i + 1] ?? `地点 ${i + 1}`, endAt: cum[i + 1], durationS: 0 })),
+      legs: navLegs,
       distanceM: total,
-      durationS: 0,
+      durationS: rideS + navLegs.reduce((s, l) => s + l.dwellS, 0) + dwellAt(0),
       fallback: true,
     };
   }
@@ -459,6 +484,24 @@ export function nextStepAfter(route: NavRoute, at: number): NavStep | null {
     if (s.at > at + 5) return s;
   }
   return null;
+}
+
+/**
+ * 進行位置から終点までの残り時間（秒）。
+ * 走行時間は区間内で距離に比例按分し、まだ到達していない経由地の滞在時間を加える。
+ */
+export function remainingDurationS(route: NavRoute, at: number): number {
+  if (route.distanceM <= 0) return route.durationS;
+  const pos = Math.max(0, at);
+  let sum = 0;
+  for (const leg of route.legs) {
+    if (leg.endAt <= pos) continue; // 走行済み（滞在済み）
+    const remainInLeg = leg.endAt - Math.max(pos, leg.startAt);
+    const legLen = leg.endAt - leg.startAt;
+    sum += legLen > 0 ? leg.durationS * (remainInLeg / legLen) : 0;
+    sum += leg.dwellS;
+  }
+  return Math.max(0, sum);
 }
 
 export interface GuidanceCue {

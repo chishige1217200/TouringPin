@@ -1,4 +1,4 @@
-import type { NavRoute } from './navigation';
+import { remainingDurationS, type NavRoute } from './navigation';
 
 export interface NavPanelData {
   route: NavRoute;
@@ -80,9 +80,7 @@ export default function NavigationPanel({
       ? 0
       : Math.min(100, (progressAt / route.distanceM) * 100);
   const remainingS =
-    progressAt === null || route.distanceM === 0
-      ? route.durationS
-      : Math.max(0, route.durationS * (remainingM / route.distanceM));
+    progressAt === null ? route.durationS : remainingDurationS(route, progressAt);
   const offRoute = data.offsetM !== null && data.offsetM > 60 && !arrived;
 
   return (
@@ -144,7 +142,10 @@ export default function NavigationPanel({
           精度 ±{position ? Math.round(position.accuracy) : '-'}m
           {data.speedKmh !== null && data.speedKmh > 2 ? ` / ${Math.round(data.speedKmh)} km/h` : ''}
         </span>
-        <span>全長 {fmtDist(route.distanceM)}</span>
+        <span>
+          全長 {fmtDist(route.distanceM)}
+          {route.durationS > 0 ? ` ・ 所要 ${fmtEta(route.durationS)}` : ''}
+        </span>
       </div>
 
       <div className="nav-actions">

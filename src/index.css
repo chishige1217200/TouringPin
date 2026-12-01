@@ -101,6 +101,32 @@ select {
   color: #374151;
 }
 
+.profile-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: #374151;
+}
+
+/* 経由地の滞在時間（分）入力 */
+.waypoint-list .dwell {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  font-size: 11px;
+  color: #6b7280;
+}
+
+.waypoint-list .dwell input {
+  width: 42px;
+  padding: 3px 4px;
+  font-size: 12px;
+  text-align: right;
+}
+
 button {
   display: inline-flex;
   align-items: center;

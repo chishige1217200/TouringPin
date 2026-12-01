@@ -4,11 +4,13 @@ import { CATEGORY_LABEL, newId, type Category, type Waypoint } from './types';
  * ルートデータを URL のフラグメント（#r=...）へ埋め込む。
  * サーバ不要で共有できるように、ルートを小さなバイナリへ圧縮し base64url で表現する。
  * 経路形状（geometry）は含めず、受信側で OSRM により再計算する。
+ * v2 から経由地の滞在時間（分）を追加（v1 リンクも読み込み可）。
  */
 
 const CATEGORIES = Object.keys(CATEGORY_LABEL) as Category[];
 
-const VERSION = 1;
+const VERSION = 2;
+const MIN_SUPPORTED_VERSION = 1; // v1 は滞在時間フィールドなし
 const MAX_WAYPOINTS = 250;
 const MAX_TITLE_BYTES = 240;
 const MAX_NAME_BYTES = 200;
@@ -79,6 +81,8 @@ export function encodeRoute(title: string, date: string, waypoints: Waypoint[]):
     pushInt32(bytes, lng);
     const cat = CATEGORIES.indexOf(w.category);
     bytes.push(cat < 0 ? 0 : cat);
+    // 滞在時間（分）。255 分まで（1byte）。v2 以降のみ
+    bytes.push(Math.max(0, Math.min(255, Math.round(w.dwellMin ?? 0))));
     pushString(bytes, w.name ?? '', MAX_NAME_BYTES);
     pushString(bytes, w.memo ?? '', MAX_MEMO_BYTES);
   }
@@ -126,9 +130,10 @@ function decodePayload(payload: string): ShareDecode {
 
   const r = new Reader(bytes);
   const version = r.byte();
-  if (version !== VERSION) {
+  if (version === null || version < MIN_SUPPORTED_VERSION || version > VERSION) {
     return { ok: false, error: `この共有リンクは対応していないバージョン（v${version}）です` };
   }
+  const hasDwell = version >= 2;
   const title = r.str(MAX_TITLE_BYTES);
   const date = r.str(10);
   const count = r.byte();
@@ -142,6 +147,7 @@ function decodePayload(payload: string): ShareDecode {
     const lat = r.int32();
     const lng = r.int32();
     const cat = r.byte();
+    const dwell = hasDwell ? r.byte() : 0;
     const name = r.str(MAX_NAME_BYTES);
     const memo = r.str(MAX_MEMO_BYTES);
     if (lat === null || lng === null || cat === null || name === null || memo === null) {
@@ -154,6 +160,7 @@ function decodePayload(payload: string): ShareDecode {
       name: name || `地点 ${i + 1}`,
       category: CATEGORIES[cat] ?? 'other',
       memo: memo || undefined,
+      dwellMin: dwell && dwell > 0 ? dwell : undefined,
     });
   }
   if (waypoints.some((w) => !Number.isFinite(w.lat) || !Number.isFinite(w.lng))) {
